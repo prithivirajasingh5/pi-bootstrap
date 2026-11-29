@@ -587,7 +587,7 @@ else
 fi
 cleanup
 
-# Router SSH for typing `ssh router` on the Pi. The Telegram bot's netblock feature reads its key and
+# Router SSH for typing `ssh router` on the Pi. Plain `ssh 192.168.1.1` uses the same entry. The Telegram bot's netblock feature reads its key and
 # the router's pinned host key straight from .env; these files are the same two values for hand use.
 # The key is ed25519: dropbear 2024.86 on the DD-WRT router (r58850, since 2026-11-29) offers only
 # ssh-ed25519. Releases older than netblock have no NETBLOCK_* and are skipped.
@@ -616,7 +616,7 @@ else
   # Our own block in ~/.ssh/config between markers; anything else in the file is left alone.
   nb_begin="# >>> pi-bootstrap: router (netblock) >>>"; nb_end="# <<< pi-bootstrap: router (netblock) <<<"
   nb_block="$nb_begin
-Host router
+Host router ${nb_target#*@}
     HostName ${nb_target#*@}
     User ${nb_target%@*}
     IdentityFile ~/.ssh/netblock_router
