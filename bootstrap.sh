@@ -363,11 +363,38 @@ else
   ok "installed"
 fi
 # Note: Debian's 'docker-compose' package is Compose v2 and provides 'docker compose'.
-# smartmontools also enables smartd, which can't see a disk behind a USB adapter (fails at boot) and
-# has no way to alert here; health-report reads SMART weekly instead.
+# smartd: live SSD health alerts on Telegram (health-report only looks once a week).
+# Debian's default config (DEVICESCAN) can't see a disk behind a USB adapter and failed at boot;
+# '-d sat' passes SMART through the adapter. We watch the disk / boots from: health and attribute
+# changes, a short self-test every Sunday 03:00 and a long one on the 1st at 04:00, and temperature
+# (log at 60 °C, alert at 70 °C). Problems go to smartd-telegram -> messenger.
 # (Debian's unit is smartmontools.service; smartd is only an alias of it.)
-if systemctl is-enabled --quiet smartmontools 2>/dev/null; then sudo systemctl disable --now smartmontools >/dev/null 2>&1; ok "smartd off (health-report checks SMART weekly)"; fi
-sudo systemctl reset-failed smartmontools 2>/dev/null || true
+root_disk="$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" 2>/dev/null | head -1)"
+if [ -n "$root_disk" ] && sudo smartctl -d sat -i "/dev/$root_disk" >/dev/null 2>&1; then
+  st_script="#!/bin/sh
+# smartd-telegram (installed by pi-bootstrap): smartd runs this as root when a disk reports a problem.
+text=\"⚠️ opi disk problem (\${SMARTD_FAILTYPE:-smartd}) on \${SMARTD_DEVICE:-?}:
+\${SMARTD_MESSAGE:-no details}
+Check: sudo smartctl -d sat -a \${SMARTD_DEVICE:-/dev/$root_disk}\"
+MESSENGER_ENV_FILE=\"$STACK_DIR/.env\" \"$STACK_DIR/python-jobs/jobs/messenger\" --text=\"\$text\" >/dev/null"
+  st_conf="# Written by pi-bootstrap (bootstrap.sh): the boot SSD behind its USB adapter, alerts to Telegram.
+/dev/$root_disk -d sat -a -o on -S on -n standby,q -s (S/../../7/03|L/../01/./04) -W 0,60,70 -m root -M exec /usr/local/bin/smartd-telegram"
+  st_changed=0
+  if [ "$(cat /usr/local/bin/smartd-telegram 2>/dev/null)" != "$st_script" ]; then
+    printf '%s\n' "$st_script" | sudo tee /usr/local/bin/smartd-telegram >/dev/null; sudo chmod 0755 /usr/local/bin/smartd-telegram; st_changed=1
+  fi
+  if [ "$(cat /etc/smartd.conf 2>/dev/null)" != "$st_conf" ]; then
+    printf '%s\n' "$st_conf" | sudo tee /etc/smartd.conf >/dev/null; st_changed=1
+  fi
+  sudo systemctl enable smartmontools >/dev/null 2>&1
+  if [ "$st_changed" = 1 ] || ! systemctl is-active --quiet smartmontools; then sudo systemctl restart smartmontools; fi
+  if systemctl is-active --quiet smartmontools; then ok "smartd watching /dev/$root_disk (alerts via Telegram)"; else warn "smartd failed to start: journalctl -u smartmontools"; fi
+else
+  # No SMART through this adapter (or no disk found): keep smartd off so it doesn't fail at boot.
+  if systemctl is-enabled --quiet smartmontools 2>/dev/null; then sudo systemctl disable --now smartmontools >/dev/null 2>&1; fi
+  sudo systemctl reset-failed smartmontools 2>/dev/null || true
+  ok "smartd off: no SMART on the boot disk (health-report still tries weekly)"
+fi
 
 # =========================================================================================
 step "Step 3/8  Docker group, zsh shell and ~/.zshrc"
