@@ -195,6 +195,13 @@ key and every unlocked `.env`; treat it all as leaked):
 4. **Lost Pi only:** https://claude.ai/settings → Account → **Log out of all devices** (then sign the
    laptop and the new Pi back in). The Pi has no SSH key of its own, so nothing else trusts it.
 
+**C. Your Telegram account (or a device signed in to it) was lost:** the opi bot gives whoever can
+write in its chat a full shell on the Pi (`cmd ...`, as pi with sudo). Cut that first, from any shell on
+the Pi: `sed -i '/telegram-bot@opi/d' ~/.ssh/authorized_keys` (the bot's key, installed by
+`bootstrap.sh` as `TELEGRAM_HOST_KEY`; re-running bootstrap puts it back). Then end the lost sessions in
+Telegram (Settings → Devices) and get a new bot token from @BotFather (`ALPHAVPSONE_TELEGRAM_BOT_TOKEN`
+in the docker repo's `.env`, then `docker compose up -d --force-recreate telegram`).
+
 ## After it finishes
 
 - Log out and back in (or `exec zsh`) — the new shell and the `docker` group apply to new sessions.

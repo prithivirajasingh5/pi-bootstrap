@@ -716,6 +716,13 @@ KEY
 install -d -m 700 "$HOME/.ssh"; touch "$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"
 if grep -qxF "$OWNER_SSH_KEY" "$HOME/.ssh/authorized_keys"; then ok "owner's SSH key already authorized"
 else printf '%s\n' "$OWNER_SSH_KEY" >> "$HOME/.ssh/authorized_keys"; ok "authorized the owner's SSH key"; fi
+# The Telegram bot (docker stack, telegram container) logs in here as pi for "cmd"/"run" and
+# "vitals": a real Pi shell from Telegram. Private half: TELEGRAM_HOST_SSH_KEY_B64 in the docker
+# repo's .env. from= limits it to connections from the Pi itself (the bot shares the host network),
+# so the key is useless anywhere else. keysync leaves lines with options alone (never sent to GitHub).
+TELEGRAM_HOST_KEY='from="127.0.0.1,::1",no-port-forwarding,no-agent-forwarding,no-X11-forwarding ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIlXzzuNTCzj41JT/73xtb7kbY6+cDZfaGNaOax8AcT3 telegram-bot@opi'
+if grep -qxF "$TELEGRAM_HOST_KEY" "$HOME/.ssh/authorized_keys"; then ok "Telegram bot's SSH key already authorized (local only)"
+else printf '%s\n' "$TELEGRAM_HOST_KEY" >> "$HOME/.ssh/authorized_keys"; ok "authorized the Telegram bot's SSH key (local only)"; fi
 keys_conf="# pi-bootstrap: SSH logins with keys only (see bootstrap.sh)
 PasswordAuthentication no
 KbdInteractiveAuthentication no"
