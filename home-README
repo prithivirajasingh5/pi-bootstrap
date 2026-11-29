@@ -37,7 +37,8 @@ Router and network
 
 Telegram bot
   list its commands                       send "ls" to the bot
-  Pi vitals (RAM, CPU, temp, torrents...)  send "vitals" to the bot
+  Pi vitals (RAM, CPU, temp, torrents...)  send "v" (or "vitals") to the bot
+  router health + who is connected        send "router v" to the bot
   run a command on the Pi from the phone  send "cmd ls movies" to the bot (runs as pi in ~)
   IP addresses of the Pi and router       send "ip" to the bot
   devices on the network / block one      send "router ls" / "router tv block 30m"
