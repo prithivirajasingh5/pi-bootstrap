@@ -5,6 +5,7 @@ Details: ~/claude/docker/README.md, ~/claude/docker/RESTORE.md, ~/claude/pi-boot
 SSH
   into the router (from this Pi)          ssh router
   let a new device ssh in (any phone)     add its .pub line to authorized_keys_opi on github.com/prithivirajasingh5/authorized-keys (live in 2 min)
+  Pi / GitHub lost its SSH key list       send "keys restore" to the bot (when keysync offers it)
   into this Pi (from another device)      ssh -i ~/.ssh/opi_ed25519 pi@192.168.1.11
                                           (keys only, no passwords; the key + how-to: GitHub repo ssh-keys)
   get my SSH keys on a new device         gh repo clone prithivirajasingh5/ssh-keys && cd ssh-keys && git-crypt unlock
