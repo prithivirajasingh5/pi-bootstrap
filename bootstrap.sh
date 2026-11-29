@@ -707,6 +707,8 @@ fi
 # ssh-keys repo, with instructions) is authorized first, so this can't lock the owner out.
 # 10- sorts before Raspberry Pi Imager's 50-cloud-init.conf ("PasswordAuthentication yes"): sshd
 # keeps the first value it reads for each setting.
+# Other keys come and go through the docker stack's keysync service (GitHub repo authorized-keys,
+# file authorized_keys_opi); it never removes this one: change KEYSYNC_KEEP in docker-compose.yml with it.
 OWNER_SSH_KEY="$(cat <<'KEY'
 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJqz6ZEBXUL8MBfZx1rwLpKbnKgTIAQhRXAySj8LSxbx owner@opi (ssh-keys repo)
 KEY
