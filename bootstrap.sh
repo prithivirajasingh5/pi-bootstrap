@@ -589,8 +589,8 @@ cleanup
 
 # Router SSH for typing `ssh router` on the Pi. The Telegram bot's netblock feature reads its key and
 # the router's pinned host key straight from .env; these files are the same two values for hand use.
-# dropbear 2019.78 on the DD-WRT router only checks the old SHA-1 "ssh-rsa" signature, hence
-# PubkeyAcceptedAlgorithms. Releases older than netblock have no NETBLOCK_* and are skipped.
+# The key is ed25519: dropbear 2024.86 on the DD-WRT router (r58850, since 2026-11-29) offers only
+# ssh-ed25519. Releases older than netblock have no NETBLOCK_* and are skipped.
 env_get() { { grep -m1 "^$1=" "$STACK_DIR/.env" 2>/dev/null || true; } | cut -d= -f2-; }
 nb_key="$(env_get NETBLOCK_SSH_KEY_B64)"; nb_hostkey="$(env_get NETBLOCK_ROUTER_HOSTKEY)"
 nb_target="$(env_get NETBLOCK_ROUTER)"; nb_target="${nb_target:-root@192.168.1.1}"
@@ -621,7 +621,6 @@ Host router
     User ${nb_target%@*}
     IdentityFile ~/.ssh/netblock_router
     IdentitiesOnly yes
-    PubkeyAcceptedAlgorithms ssh-rsa
     UserKnownHostsFile ~/.ssh/netblock_known_hosts
     StrictHostKeyChecking yes
 $nb_end"
