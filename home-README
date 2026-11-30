@@ -25,6 +25,7 @@ Files and media
 
 Home automation
   Home Assistant (at home)                http://192.168.1.11:8123
+  Home Assistant (anywhere)               https://home.prithivirajasingh.com
   Home Assistant logs                     docker logs --tail 30 homeassistant
 
 Docker stack
