@@ -12,6 +12,8 @@
 #   both (diverged)        -> nothing; you are told, because merging is a decision
 #   local edits touch files that incoming commits change -> nothing; you are told
 #   detached HEAD (e.g. a stable-vN tag checked out) or no upstream -> left alone
+#   on GitHub but missing here -> cloned (+ git-crypt unlock), except claude-backup and the names in
+#                                 ~/claude/.gitsync-ignore (one per line: your opt-out per device)
 #
 # Offline: if github.com can't be reached the pass exits quietly; the next timer run after the
 # device is back online catches up. Problems are sent once (not every 2 minutes) via Telegram
@@ -35,12 +37,21 @@ install_all() {
   raw="https://raw.githubusercontent.com/prithivirajasingh5/pi-bootstrap/main"
   bin="$HOME/.local/bin/gitsync"; unit_dir="$HOME/.config/systemd/user"; cmd_dir="$HOME/.claude/commands"
   mkdir -p "$(dirname "$bin")" "$unit_dir" "$cmd_dir"
-  install -m 0755 "${BASH_SOURCE[0]}" "$bin" && echo "    ✓ installed $bin"
-  if [ -f "$src_dir/opi-claude/commands/gitsync.md" ]; then
-    install -m 0644 "$src_dir/opi-claude/commands/gitsync.md" "$cmd_dir/gitsync.md"
+  # With a pi-bootstrap clone (gitsync clones it everywhere) link to it, so every pull of pi-bootstrap
+  # updates gitsync and /gitsync on this device too. Without one, install copies.
+  local clone="$ROOT/pi-bootstrap"
+  if [ -f "$clone/gitsync.sh" ] && [ -f "$clone/opi-claude/commands/gitsync.md" ]; then
+    ln -sfn "$clone/gitsync.sh" "$bin" && ln -sfn "$clone/opi-claude/commands/gitsync.md" "$cmd_dir/gitsync.md" \
+      && echo "    ✓ linked $bin and /gitsync to $clone (they update with every pull)"
   else
-    curl -fsSL "$raw/opi-claude/commands/gitsync.md" -o "$cmd_dir/gitsync.md"
-  fi && echo "    ✓ installed /gitsync ($cmd_dir/gitsync.md)"
+    rm -f "$bin" "$cmd_dir/gitsync.md"   # never write a copy through an old symlink into a repo
+    install -m 0755 "${BASH_SOURCE[0]}" "$bin" && echo "    ✓ installed $bin"
+    if [ -f "$src_dir/opi-claude/commands/gitsync.md" ]; then
+      install -m 0644 "$src_dir/opi-claude/commands/gitsync.md" "$cmd_dir/gitsync.md"
+    else
+      curl -fsSL "$raw/opi-claude/commands/gitsync.md" -o "$cmd_dir/gitsync.md"
+    fi && echo "    ✓ installed /gitsync ($cmd_dir/gitsync.md)"
+  fi
   cat > "$unit_dir/gitsync.service" <<'EOF'
 [Unit]
 Description=Sync ~/claude repos with GitHub (gitsync)
@@ -103,6 +114,26 @@ notify() {
   return 0
 }
 resolved() { rm -f "$STATE/problem-$1"; }
+
+# Every device has every project: clone each repo on GitHub (yours, not forks, not archived) that is
+# missing here, and unlock it with git-crypt when it uses it. Not cloned: claude-backup (the laptop's
+# backup, kept at ~/claude-backup on purpose) and names listed one per line in ~/claude/.gitsync-ignore.
+# If gh can't list (signed out, keyring locked) this part is skipped silently; syncing still runs.
+if command -v gh >/dev/null && owner="$(timeout 20 gh api user --jq .login 2>/dev/null)"; then
+  while read -r repo; do
+    [ -n "$repo" ] && [ "$repo" != claude-backup ] && [ ! -e "$ROOT/$repo" ] || continue
+    grep -qxF "$repo" "$ROOT/.gitsync-ignore" 2>/dev/null && continue
+    if err="$(timeout 300 gh repo clone "$owner/$repo" "$ROOT/$repo" -- -q 2>&1)"; then
+      log "$repo: cloned (new on this device)"; say "$repo: cloned (was missing on this device)"
+      if [ -d "$ROOT/$repo/.git-crypt" ]; then
+        if err="$(cd "$ROOT/$repo" && git-crypt unlock 2>&1)"; then say "$repo: git-crypt unlocked"
+        else notify "$repo" "cloned, but git-crypt unlock failed (secrets stay encrypted): ${err:0:200}"; fi
+      fi
+    else
+      notify "$repo" "could not clone it from GitHub: ${err:0:300}"; say "$repo: CLONE FAILED: $err"
+    fi
+  done < <(timeout 30 gh repo list "$owner" --limit 500 --source --no-archived --json name --jq '.[].name' 2>/dev/null)
+fi
 
 dirs=()
 for d in "$ROOT"/*/ "$HOME/claude-backup/"; do
