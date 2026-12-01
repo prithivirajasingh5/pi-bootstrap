@@ -62,3 +62,5 @@ Health and setup
   SSD health now (SMART)                  sudo smartctl -d sat -H -A /dev/sda
   SSD watcher log (smartd)                journalctl -u smartmontools --no-pager | tail
   re-run the Pi setup (safe to repeat)    bash ~/claude/pi-bootstrap/bootstrap.sh
+  change Wi-Fi networks                   edit WIFI1_*/WIFI2_* in ~/claude/docker/.env, then: wifi-from-env
+  saved Wi-Fi networks                    nmcli connection show

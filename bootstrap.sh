@@ -641,6 +641,13 @@ $nb_end"
   fi
 fi
 
+# Wi-Fi networks from .env (WIFI1_* / WIFI2_*; added 2026-11-30): wifi-from-env.sh, installed so the
+# owner can re-apply after editing .env. Other saved Wi-Fi networks are forgotten unless in use.
+wf_tmp="$(mktemp)"; fetch wifi-from-env.sh "$wf_tmp"
+if ! cmp -s "$wf_tmp" /usr/local/bin/wifi-from-env; then sudo install -m 0755 "$wf_tmp" /usr/local/bin/wifi-from-env; fi
+rm -f "$wf_tmp"
+STACK_DIR="$STACK_DIR" /usr/local/bin/wifi-from-env "$STACK_DIR/.env"
+
 # =========================================================================================
 step "Step 8/8  Start the stack"
 if [ "$DO_START" -eq 0 ]; then

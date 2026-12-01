@@ -44,6 +44,12 @@ an internet-facing machine.
 home. Older `dtoverlay=disable-wifi` / `disable-bt` lines are removed and the `bluetooth` service
 enabled (reboot needed once).
 
+**Wi-Fi networks come from the stack's `.env`** (`WIFI1_SSID`, `WIFI1_PASSWORD`, `WIFI1_AUTOCONNECT` on/off,
+`WIFI1_PRIORITY`, and the same for `WIFI2_*`). Step 7/8 runs [`wifi-from-env.sh`](wifi-from-env.sh)
+(installed as `/usr/local/bin/wifi-from-env`): it makes the NetworkManager connections `opi-wifi1` /
+`opi-wifi2` and forgets any other saved Wi-Fi network that is not in use. Among networks in range with
+autoconnect on, the higher priority wins. After editing `.env`, run `wifi-from-env`.
+
 ## What it does
 
 | Step | |
