@@ -476,6 +476,15 @@ for ov in disable-wifi disable-bt; do
   [ "$NEED_REBOOT" -eq 1 ] || { sudo cp -p "$CONFIG_TXT" "$CONFIG_TXT.bak.$(date +%Y%m%d-%H%M%S)"; info "backed up $CONFIG_TXT"; }
   sudo sed -i "/^dtoverlay=$ov\$/d" "$CONFIG_TXT"; NEED_REBOOT=1; ok "removed dtoverlay=$ov (chip back on)"
 done
+# Pi OS may soft-block the radios (rfkill), and systemd-rfkill restores that block at every boot, so
+# HA can't power the Bluetooth adapter on (errno 132). Unblocking is remembered across reboots.
+if command -v rfkill >/dev/null; then
+  for r in bluetooth wlan; do
+    if rfkill list "$r" 2>/dev/null | grep -q 'Soft blocked: yes'; then
+      sudo rfkill unblock "$r"; ok "unblocked $r (rfkill)"
+    fi
+  done
+fi
 # bluetoothd is what HA talks to (over D-Bus). hciuart attaches the chip on older Pi OS; newer ones
 # don't ship it, so it is optional.
 if systemctl is-enabled bluetooth >/dev/null 2>&1; then ok "bluetooth service enabled"
