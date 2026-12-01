@@ -13,7 +13,7 @@
 #   3. GitHub: installs gh, signs it in (device code you approve on the phone), lets git use it, and
 #      clones pi-bootstrap into ~/claude so setup changes can be made and pushed from the Pi
 #   4. workspace (~/claude): CLAUDE.md (house rules, from opi-CLAUDE.md), /new-project and /git-check,
-#      the session-start sync check, your GPG public key for git-crypt, and the one-time
+#      the session-start sync check, gitsync (2-minute auto pull/push + /gitsync), your GPG public key for git-crypt, and the one-time
 #      "Trust this folder?" answer
 #   5. claude-remote.service: `claude remote-control` as this user, started at boot, restarted if it
 #      stops, its repeated status lines filtered by log-dedupe. The Pi shows up in the Claude app.
@@ -137,6 +137,10 @@ for c in git-check new-project; do
   put "opi-claude/commands/$c.md" "$WORKDIR/.claude/commands/$c.md" 0644 && ok "installed /$c"
 done
 put opi-claude/hooks/sync-check.sh "$HOME/.claude/hooks/sync-check.sh" 0755 && ok "installed the sync-check hook"
+# gitsync: every 2 minutes pull/push ~/claude repos so all devices match GitHub; /gitsync double-checks.
+gs_tmp="$(mktemp -d)"; mkdir -p "$gs_tmp/opi-claude/commands"
+fetch gitsync.sh "$gs_tmp/gitsync.sh"; fetch opi-claude/commands/gitsync.md "$gs_tmp/opi-claude/commands/gitsync.md"
+bash "$gs_tmp/gitsync.sh" --install; rm -rf "$gs_tmp"
 python3 - "$HOME/.claude/settings.json" <<'PY'
 import json, os, sys
 path = sys.argv[1]
