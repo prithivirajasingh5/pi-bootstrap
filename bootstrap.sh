@@ -650,6 +650,49 @@ $nb_end"
   fi
 fi
 
+# Laptop SSH for typing `ssh laptop` on the Pi (and later the bot's `laptop poweroff`). Same pattern as the
+# router: key + pinned host key live in the docker .env; the laptop side (sshd, keys only, this key
+# allowed only from 192.168.1.11) is the laptop-wake repo's install.sh. HostKeyAlias keeps the pinned key
+# valid if the laptop's IP changes. The laptop is often off: a failed test is only a note, not a warning.
+lp_key="$(env_get LAPTOP_SSH_KEY_B64)"; lp_hostkey="$(env_get LAPTOP_HOSTKEY)"; lp_target="$(env_get LAPTOP)"
+if [ -z "$lp_key" ] || [ -z "$lp_hostkey" ] || [ -z "$lp_target" ] || is_locked; then
+  info "laptop SSH: skipped (no LAPTOP_* in $STACK_DIR/.env)"
+else
+  install -d -m 700 "$HOME/.ssh"
+  lp_changed=()
+  lp_tmp="$(mktemp)"
+  printf '%s' "$lp_key" | base64 -d > "$lp_tmp" 2>/dev/null && ssh-keygen -y -f "$lp_tmp" >/dev/null 2>&1 \
+    || { rm -f "$lp_tmp"; die "LAPTOP_SSH_KEY_B64 in $STACK_DIR/.env is not a valid private key"; }
+  if ! cmp -s "$lp_tmp" "$HOME/.ssh/laptop"; then install -m 600 "$lp_tmp" "$HOME/.ssh/laptop"; lp_changed+=(key); fi
+  rm -f "$lp_tmp"
+  if [ "$(cat "$HOME/.ssh/laptop_known_hosts" 2>/dev/null)" != "$lp_hostkey" ]; then
+    printf '%s\n' "$lp_hostkey" > "$HOME/.ssh/laptop_known_hosts"; chmod 644 "$HOME/.ssh/laptop_known_hosts"
+    lp_changed+=(known_hosts)
+  fi
+  lp_begin="# >>> pi-bootstrap: laptop >>>"; lp_end="# <<< pi-bootstrap: laptop <<<"
+  lp_block="$lp_begin
+Host laptop
+    HostName ${lp_target#*@}
+    User ${lp_target%@*}
+    IdentityFile ~/.ssh/laptop
+    IdentitiesOnly yes
+    HostKeyAlias laptop
+    UserKnownHostsFile ~/.ssh/laptop_known_hosts
+    StrictHostKeyChecking yes
+    ConnectTimeout 5
+$lp_end"
+  touch "$HOME/.ssh/config"; chmod 600 "$HOME/.ssh/config"
+  lp_rest="$(awk -v b="$lp_begin" -v e="$lp_end" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$HOME/.ssh/config")"
+  lp_new="$(printf '%s%s%s\n' "$lp_rest" "${lp_rest:+$'\n\n'}" "$lp_block")"
+  if [ "$(cat "$HOME/.ssh/config")" != "$lp_new" ]; then
+    printf '%s\n' "$lp_new" > "$HOME/.ssh/config"; lp_changed+=(config)
+  fi
+  if [ ${#lp_changed[@]} -eq 0 ]; then ok "laptop SSH files already up to date"
+  else ok "laptop SSH: wrote ${lp_changed[*]} (~/.ssh/laptop*, 'Host laptop' in ~/.ssh/config)"; fi
+  if ssh -n -o BatchMode=yes laptop true 2>/dev/null; then ok "ssh laptop works"
+  else info "ssh laptop: no answer (fine if the laptop is off or asleep)"; fi
+fi
+
 # Wi-Fi networks from .env (WIFI1_* / WIFI2_*; added 2026-11-30): wifi-from-env.sh, installed so the
 # owner can re-apply after editing .env. Other saved Wi-Fi networks are forgotten unless in use.
 wf_tmp="$(mktemp)"; fetch wifi-from-env.sh "$wf_tmp"
