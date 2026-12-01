@@ -118,7 +118,15 @@ for d in "${dirs[@]}"; do
   if [ -z "$branch" ]; then
     say "$name: detached HEAD ($(git -C "$d" describe --tags --always 2>/dev/null)), left alone"; resolved "$name"; continue
   fi
-  up="$(git -C "$d" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" || { say "$name: branch $branch has no upstream, left alone"; continue; }
+  if ! up="$(git -C "$d" rev-parse --abbrev-ref '@{u}' 2>/dev/null)"; then
+    # Branch never linked to GitHub (pushed without -u): link it when GitHub has the same branch.
+    if git -C "$d" ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1 \
+       && git -C "$d" fetch -q origin "$branch" && git -C "$d" branch -q -u "origin/$branch" 2>/dev/null; then
+      up="origin/$branch"; log "$name: linked $branch to $up"; say "$name: linked $branch to $up (was not tracking it)"
+    else
+      say "$name: branch $branch has no copy on GitHub, left alone"; continue
+    fi
+  fi
 
   if ! err="$(timeout 60 git -C "$d" fetch -q origin 2>&1)"; then
     notify "$name" "git fetch failed: ${err:0:300}"; say "$name: FETCH FAILED: $err"; continue
