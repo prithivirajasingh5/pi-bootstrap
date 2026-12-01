@@ -12,7 +12,8 @@
 #      Remote Control needs a real claude.ai login; a `claude setup-token` token can't open it.
 #   3. GitHub: installs gh, signs it in (device code you approve on the phone), lets git use it, and
 #      clones pi-bootstrap into ~/claude so setup changes can be made and pushed from the Pi
-#   4. workspace (~/claude): CLAUDE.md (house rules, from opi-CLAUDE.md), /new-project and /git-check,
+#   4. workspace (~/claude): /new-project and /git-check, CLAUDE.md (the shared rules from the private
+#      claude-home repo, linked by gitsync --install),
 #      the session-start sync check, gitsync (2-minute auto pull/push + /gitsync), your GPG public key for git-crypt, and the one-time
 #      "Trust this folder?" answer
 #   5. claude-remote.service: `claude remote-control` as this user, started at boot, restarted if it
@@ -118,26 +119,13 @@ fi
 # =========================================================================================
 step "4/7  Workspace and first-run questions"
 mkdir -p "$WORKDIR"; ok "workspace $WORKDIR"
-# House rules every session reads (opi-CLAUDE.md in this repo). A copy of what was last installed is
-# kept, so a .bak is made only when the file was edited here (not after every update of the rules).
-new_md="$(mktemp)"; fetch opi-CLAUDE.md "$new_md"
-last_md="$HOME/.local/state/pi-bootstrap/CLAUDE.md.installed"
-if [ -f "$WORKDIR/CLAUDE.md" ] && cmp -s "$new_md" "$WORKDIR/CLAUDE.md"; then
-  ok "$WORKDIR/CLAUDE.md up to date"
-else
-  if [ -f "$WORKDIR/CLAUDE.md" ] && ! cmp -s "$WORKDIR/CLAUDE.md" "$last_md"; then
-    bak="$WORKDIR/CLAUDE.md.bak.$(date +%Y%m%d-%H%M%S)"; cp -p "$WORKDIR/CLAUDE.md" "$bak"; info "it was edited here: kept that version as $bak"
-  fi
-  install -m 0644 "$new_md" "$WORKDIR/CLAUDE.md"; ok "installed $WORKDIR/CLAUDE.md (house rules for sessions)"
-fi
-install -D -m 0644 "$new_md" "$last_md"
-rm -f "$new_md"
 # The laptop's Claude setup, ported: /new-project and /git-check, and the session-start sync check.
 for c in git-check new-project; do
   put "opi-claude/commands/$c.md" "$WORKDIR/.claude/commands/$c.md" 0644 && ok "installed /$c"
 done
 put opi-claude/hooks/sync-check.sh "$HOME/.claude/hooks/sync-check.sh" 0755 && ok "installed the sync-check hook"
 # gitsync: every 2 minutes pull/push ~/claude repos so all devices match GitHub; /gitsync double-checks.
+# Its install also clones every repo (claude-home included) and links ~/claude/CLAUDE.md to the shared rules.
 gs_tmp="$(mktemp -d)"; mkdir -p "$gs_tmp/opi-claude/commands"
 fetch gitsync.sh "$gs_tmp/gitsync.sh"; fetch opi-claude/commands/gitsync.md "$gs_tmp/opi-claude/commands/gitsync.md"
 bash "$gs_tmp/gitsync.sh" --install; rm -rf "$gs_tmp"
