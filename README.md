@@ -24,26 +24,27 @@ skips what is already done, so after a failure just fix the cause and run it aga
 
 ## What it asks (all up front)
 
-After the one-time sudo password, it asks **five questions** and then runs unattended:
+After the one-time sudo password, it asks **four questions** and then runs unattended:
 
 | Prompt | When | What to give it |
 |---|---|---|
 | **sudo password** | only if `pi` can't sudo without one | the `pi` password set in Imager (asked once; then passwordless sudo is set up) |
-| **Question 1/5 — bootstrap passphrase** | only if `gh` isn't signed in to GitHub, `~/claude/docker` needs unlocking, or your GPG key is missing | Answer Enter (yes), then type the passphrase when `age` asks. It decrypts [`secrets.age`](#secrets-bundle): `gh` signs in with the bundled **GitHub token** (no code to approve), and it supplies the git-crypt key and your GPG key |
+| **Question 1/4 — bootstrap passphrase** | only if `gh` isn't signed in to GitHub, `~/claude/docker` needs unlocking, or your GPG key is missing | Answer Enter (yes), then type the passphrase when `age` asks. It decrypts [`secrets.age`](#secrets-bundle): `gh` signs in with the bundled **GitHub token** (no code to approve), and it supplies the git-crypt key and your GPG key |
 | *(fallback)* GitHub code | if you answer `n` above, the bundle can't be opened, or it has no token (made before 2026-11-20) | `gh` shows a code: open https://github.com/login/device on your phone, enter it, approve |
 | *(fallback)* git-crypt key | same | one base64 line: `cd ~/claude/docker && git-crypt export-key - \| base64 -w0; echo` (or the copy in Drive) |
-| **Question 2/5 — Wi-Fi chip** | unless already disabled | `y` adds `dtoverlay=disable-wifi` to `/boot/firmware/config.txt` (default **No**). Warns first if you are connected over Wi-Fi or Ethernet has no link |
-| **Question 3/5 — Bluetooth chip** | unless already disabled | `y` adds `dtoverlay=disable-bt` and disables the `bluetooth` service (default **No**) |
-| **Question 4/5 — Docker stack version** | unless `--no-stack` | Lists **latest main** (default: just press Enter) and every [stable release](#stable-releases) of the `docker` repo, newest first, and shows which one the Pi runs now. Type the number or the name |
-| **Question 5/5 — Claude Code Remote Control** | unless already set up (then it just re-checks, and asks for a sign-in only if the old one expired) | Enter = yes. Installs Claude Code and asks for **two things only you can do**: approve the claude.ai sign-in (open the printed URL, paste the code back) and answer `y` to *Trust /home/pi/claude?* See [Claude Code on the Pi](#claude-code-on-the-pi) |
+| **Question 2/4 — Wi-Fi chip** | unless already disabled | `y` adds `dtoverlay=disable-wifi` to `/boot/firmware/config.txt` (default **No**). Warns first if you are connected over Wi-Fi or Ethernet has no link |
+| **Question 3/4 — Docker stack version** | unless `--no-stack` | Lists **latest main** (default: just press Enter) and every [stable release](#stable-releases) of the `docker` repo, newest first, and shows which one the Pi runs now. Type the number or the name |
+| **Question 4/4 — Claude Code Remote Control** | unless already set up (then it just re-checks, and asks for a sign-in only if the old one expired) | Enter = yes. Installs Claude Code and asks for **two things only you can do**: approve the claude.ai sign-in (open the printed URL, paste the code back) and answer `y` to *Trust /home/pi/claude?* See [Claude Code on the Pi](#claude-code-on-the-pi) |
 
 The git-crypt key unlocks **only the `docker` repo**. Your GPG master key (which unlocks every repo)
 never goes to the Pi, and the Pi's GitHub key can reach only the `docker` repo — sensible limits for
 an internet-facing machine.
 
-**Undo the chip settings:** delete the `dtoverlay=disable-wifi` / `dtoverlay=disable-bt` lines from
-`/boot/firmware/config.txt` (a backup `config.txt.bak.<time>` is made before editing), run
-`sudo systemctl enable bluetooth` for Bluetooth, and reboot. Disabling unused radios saves a little power
+**Bluetooth is always on** (no question): Home Assistant uses it to see whose phone and watch are home.
+An older `dtoverlay=disable-bt` line is removed and the `bluetooth` service enabled (reboot needed once).
+
+**Undo the Wi-Fi setting:** delete the `dtoverlay=disable-wifi` line from
+`/boot/firmware/config.txt` (a backup `config.txt.bak.<time>` is made before editing) and reboot. Disabling unused radios saves a little power
 and heat; the trade-off is losing Wi-Fi as a backup link if Ethernet fails.
 
 ## What it does
@@ -51,13 +52,13 @@ and heat; the trade-off is losing Wi-Fi as a backup link if Ethernet fails.
 | Step | |
 |---|---|
 | 1/8 | Passwordless sudo for `pi` (Raspberry Pi OS default; Imager's setup omits it) |
-| — | Questions 1/5–4/5 (above). Question 1/5 also installs `gh` if needed and lets `git` use it for `https://github.com` |
-| 2/8 | `apt install` git, git-crypt, docker.io, docker-compose (Compose v2), zsh, zsh-syntax-highlighting, zsh-autosuggestions, network monitors nload, iftop, vnstat, smartmontools (SSD health; `smartd` watches the boot SSD through its USB adapter with `-d sat`: self-tests Sundays 03:00 (short) and the 1st 04:00 (long), Telegram alert via `/usr/local/bin/smartd-telegram` → `messenger` on a failing health check, bad sectors or ≥70 °C; switched off if the adapter passes no SMART), gh and tcpdump |
+| — | Questions 1/4–3/4 (above). Question 1/4 also installs `gh` if needed and lets `git` use it for `https://github.com` |
+| 2/8 | `apt install` git, git-crypt, docker.io, docker-compose (Compose v2), zsh, zsh-syntax-highlighting, zsh-autosuggestions, network monitors nload, iftop, vnstat, bluez (the Bluetooth daemon Home Assistant uses to see who is home), smartmontools (SSD health; `smartd` watches the boot SSD through its USB adapter with `-d sat`: self-tests Sundays 03:00 (short) and the 1st 04:00 (long), Telegram alert via `/usr/local/bin/smartd-telegram` → `messenger` on a failing health check, bad sectors or ≥70 °C; switched off if the adapter passes no SMART), gh and tcpdump |
 | 3/8 | Adds `pi` to the `docker` group; caps container logs (`/etc/docker/daemon.json`: 10 MB × 3 per container); sets **backup DNS** (1.1.1.1 and 9.9.9.9 first, then the router, 2 s timeout, on the NetworkManager connection; on 2026-11-20 the router's DNS failed for 5 hours and crashed Remote Control 188 times); keeps the **system log on disk** (Pi OS keeps it in RAM only, so each reboot wiped it and it held only hours; now `/var/log/journal`, max 500 MB / 2 months); turns on **automatic security updates** (`unattended-upgrades`, daily, Debian-Security only; never Docker, whose upgrade restarts every container, and never an automatic reboot: Docker and kernel updates are `sudo apt full-upgrade` + reboot by hand); makes zsh the login shell, installs [`zshrc`](zshrc) as `~/.zshrc` (existing one backed up), which puts the stack's custom scripts (`~/claude/docker/python-jobs/jobs`: `messenger`, `ren`, `run`, …) on PATH |
 | 4/8 | Creates `~/movies`, `~/movies_archive`, `~/Downloads` (paths used by the stack's `.env`) |
-| 5/8 | Applies the Wi-Fi / Bluetooth choices to `config.txt` (reboot needed; the script tells you) |
-| 6/8 | Git identity; **moves an old `~/docker` checkout to `~/claude/docker`** if there is one (stops the stack, removes the three bind volumes that recorded the old path; no files are deleted); clones `docker` to `~/claude/docker`, or updates an existing checkout; then switches it to the version from question 4/5 (main, or the release tag). Refuses if the checkout has local changes, except changes the apps make to their own config (`qBittorrent.conf`, certbot's `renewal/*.conf`): those are stashed, the version switched, and the Pi's values put back. If GitHub changed the same file, GitHub's version wins and the Pi's stays in `git stash list` |
-| 7/8 | Unlocks it with the git-crypt key from question 1/5 (temp key file shredded afterwards) — skipped if already unlocked. Then rebuilds the **router SSH** files from the unlocked `.env` (the Telegram bot's netblock key and the router's pinned host key): `~/.ssh/netblock_router` (+`.pub`), `~/.ssh/netblock_known_hosts` and a marked `Host router` block in `~/.ssh/config` (other entries kept), so `ssh router` works by hand. The bot itself reads `.env`, not these files. Checks the login; a warning means the router is down or the public key isn't in DD-WRT (Services → Secure Shell → Authorized Keys). Skipped for stack versions without `NETBLOCK_*` |
+| 5/8 | Applies the Wi-Fi choice to `config.txt`; turns Bluetooth on (removes `disable-bt`, enables the `bluetooth` service). A reboot is needed if `config.txt` changed; the script tells you |
+| 6/8 | Git identity; **moves an old `~/docker` checkout to `~/claude/docker`** if there is one (stops the stack, removes the three bind volumes that recorded the old path; no files are deleted); clones `docker` to `~/claude/docker`, or updates an existing checkout; then switches it to the version from question 3/4 (main, or the release tag). Refuses if the checkout has local changes, except changes the apps make to their own config (`qBittorrent.conf`, certbot's `renewal/*.conf`): those are stashed, the version switched, and the Pi's values put back. If GitHub changed the same file, GitHub's version wins and the Pi's stays in `git stash list` |
+| 7/8 | Unlocks it with the git-crypt key from question 1/4 (temp key file shredded afterwards) — skipped if already unlocked. Then rebuilds the **router SSH** files from the unlocked `.env` (the Telegram bot's netblock key and the router's pinned host key): `~/.ssh/netblock_router` (+`.pub`), `~/.ssh/netblock_known_hosts` and a marked `Host router` block in `~/.ssh/config` (other entries kept), so `ssh router` works by hand. The bot itself reads `.env`, not these files. Checks the login; a warning means the router is down or the public key isn't in DD-WRT (Services → Secure Shell → Authorized Keys). Skipped for stack versions without `NETBLOCK_*` |
 | 8/8 | `docker compose up -d --build` (recreating the containers if step 6 changed the version; builds the local images `python-jobs` and `printmail`, the email-to-print service with its own CUPS: nothing printing-related is installed on the Pi itself), waits for health checks, prints the status table; runs the stack's **tests** with the docker repo's `python-jobs/run-tests` inside the `printmail` image (the Pi has no `pikepdf`/CUPS/LibreOffice on the host on purpose; a failure is a warning, not a stop; `RUN_TESTS=no` skips; skipped for releases without the script); enables the **container-watchdog** timer (Telegram alerts via `messenger` for crash loops / unhealthy or stopped containers / full disk, auto-stops runaway crash loops) and the **health-report** timer (below) |
 
 ## Options
@@ -69,13 +70,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/prithivirajasingh5/pi-bootst
 ```
 
 Non-interactive inputs (avoid on shared machines; environment variables can be seen in `ps`):
-`GITHUB_TOKEN`, `GITCRYPT_KEY_B64`, `DISABLE_WIFI` / `DISABLE_BT` (`yes`/`no`), `STACK_REF` (`main` or e.g. `stable-v1`), `STACK_DIR` (default `~/claude/docker`), `CLAUDE_REMOTE` (`yes`/`no`).
+`GITHUB_TOKEN`, `GITCRYPT_KEY_B64`, `DISABLE_WIFI` (`yes`/`no`), `STACK_REF` (`main` or e.g. `stable-v1`), `STACK_DIR` (default `~/claude/docker`), `CLAUDE_REMOTE` (`yes`/`no`).
 
 ## Stable releases
 
 A release is an annotated tag `stable-vN` (numbered in sequence: `stable-v1`, `stable-v2`, …), made in
 **both** repos on commits that were checked on the Pi together. Each tag's message names the other repo's
-commit it pairs with (`git show stable-v1`). Tags never move; question 4/5 lists them, and `main` stays the default.
+commit it pairs with (`git show stable-v1`). Tags never move; question 3/4 lists them, and `main` stays the default.
 
 ```bash
 # tag a new release (laptop, in each repo, after the Pi runs this code fine)
@@ -211,7 +212,7 @@ in the docker repo's `.env`, then `docker compose up -d --force-recreate telegra
 
 ## Claude Code on the Pi
 
-Question 5/5 runs [`claude-remote.sh`](claude-remote.sh) (also usable on its own, same `curl` style as
+Question 4/4 runs [`claude-remote.sh`](claude-remote.sh) (also usable on its own, same `curl` style as
 `bootstrap.sh`). Afterwards the Pi appears in the **Claude mobile app → Code tab** (and on
 claude.ai/code), and any session you start there runs *on the Pi*.
 
@@ -221,7 +222,7 @@ claude.ai/code), and any session you start there runs *on the Pi*.
 | Sign-in | your claude.ai subscription, stored in `~/.claude/.credentials.json` (mode 600, never in this repo) |
 | Services | `claude-signin.service` (renewal, below) and `claude-remote.service`: `claude remote-control` as `pi`, started at boot, restarted 30 s after any exit |
 | GitHub | `gh` signed in as you (bundled token, or a device code approved on the phone): push to every repo, create repos, releases. `git` uses it for every https URL, `~/claude/docker` included. pi-bootstrap is cloned at `~/claude/pi-bootstrap` |
-| Your laptop setup | `/new-project` and `/git-check` ([`opi-claude/commands/`](opi-claude/commands)), the session-start sync check ([`opi-claude/hooks/sync-check.sh`](opi-claude/hooks/sync-check.sh)), and your GPG **public** key ([`opi-claude/gpg-public.asc`](opi-claude/gpg-public.asc)). The **secret** key comes from the secrets bundle (question 1/5), so the Pi unlocks all your repos like the laptop |
+| Your laptop setup | `/new-project` and `/git-check` ([`opi-claude/commands/`](opi-claude/commands)), the session-start sync check ([`opi-claude/hooks/sync-check.sh`](opi-claude/hooks/sync-check.sh)), and your GPG **public** key ([`opi-claude/gpg-public.asc`](opi-claude/gpg-public.asc)). The **secret** key comes from the secrets bundle (question 1/4), so the Pi unlocks all your repos like the laptop |
 | Sessions start in | `~/claude` (`CLAUDE_WORKDIR`); Claude can still `cd` anywhere and use `sudo` |
 | Cheat sheet | [`home-README`](home-README) → `~/README`: one line per task with the exact command (ssh into the router, WireGuard QR codes, shares, stack status, health report, ...). The last line bootstrap prints points to it. Re-running replaces it |
 | House rules | [`opi-CLAUDE.md`](opi-CLAUDE.md) → `~/claude/CLAUDE.md`, read by every session: **phone first** (Claude runs every command itself and sends you links/codes in the chat or by `messenger`, never "use the laptop"), layout, projects, releases, git (pull first, push after each commit), secrets, what to ask before doing. Re-running replaces it (old copy kept as `CLAUDE.md.bak.<time>`) |

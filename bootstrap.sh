@@ -5,14 +5,14 @@
 #   bash <(curl -fsSL https://raw.githubusercontent.com/prithivirajasingh5/pi-bootstrap/main/bootstrap.sh)
 #
 # Options:
-#   --no-stack   only shell setup, folders and Wi-Fi/Bluetooth choices (no GitHub, clone, unlock or docker start)
+#   --no-stack   only shell setup, folders, the Wi-Fi choice and Bluetooth on (no GitHub, clone, unlock or docker start)
 #   --no-start   do everything except `docker compose up -d`
 #   --check-secrets  only test the published secrets.age: decrypt it with your passphrase, prove the
 #                    bundled GitHub token works and the git-crypt and GPG keys are right (changes nothing)
 #   -h, --help
 #
-# Flow: sudo setup -> five questions (1/5 GitHub, 2/5 Wi-Fi chip, 3/5 Bluetooth chip, 4/5 stack version,
-#       5/5 Claude Code) -> the rest
+# Flow: sudo setup -> four questions (1/4 GitHub, 2/4 Wi-Fi chip, 3/4 stack version, 4/4 Claude Code)
+#       -> the rest
 # runs unattended. Safe to re-run: every step checks first and skips what is already done.
 # Secrets are only ever typed at hidden prompts; nothing secret is stored by this script
 # except what git-crypt itself keeps in ~/claude/docker/.git/git-crypt/keys/ and the router SSH key
@@ -21,17 +21,16 @@
 # Changing this script (or claude-remote.sh)? Check home-README (installed as ~/README, the owner's
 # cheat sheet of exact commands) and update any line the change adds, moves or breaks.
 #
-# Question 1/5 normally needs only your bootstrap passphrase: it decrypts secrets.age (made by
+# Question 1/4 normally needs only your bootstrap passphrase: it decrypts secrets.age (made by
 # make-secrets.sh) holding a GitHub token, the docker repo's git-crypt key and your GPG key, so no
 # GitHub code is needed. Fallback: a GitHub code approved on your phone + pasted git-crypt key.
 #
 # Optional non-interactive inputs (avoid on shared machines: env vars can leak via `ps`):
 #   GITHUB_TOKEN       GitHub token for gh to sign in with (instead of the bundle's)
 #   GITCRYPT_KEY_B64   base64 of `git-crypt export-key -` for the docker repo
-#   DISABLE_WIFI       yes/no — answer question 2/5
-#   DISABLE_BT         yes/no — answer question 3/5
-#   STACK_REF          main or a stable-vN tag of the docker repo — answer question 4/5 (default main)
-#   CLAUDE_REMOTE      yes/no — answer question 5/5 (claude-remote.sh also reads CLAUDE_WORKDIR,
+#   DISABLE_WIFI       yes/no — answer question 2/4
+#   STACK_REF          main or a stable-vN tag of the docker repo — answer question 3/4 (default main)
+#   CLAUDE_REMOTE      yes/no — answer question 4/4 (claude-remote.sh also reads CLAUDE_WORKDIR,
 #                      CLAUDE_PERMISSION_MODE, CLAUDE_RC_NAME)
 #   STACK_DIR          where to clone the repo (default ~/claude/docker, like the laptop)
 #   RUN_TESTS          no — skip running the stack's tests after it starts (default: run them)
@@ -55,7 +54,8 @@ PACKAGES=(git git-crypt docker.io docker-compose zsh zsh-syntax-highlighting zsh
           nload iftop vnstat    # network: live graph / per-connection / live + daily-monthly history
           smartmontools gh      # SSD health for health-report; GitHub CLI
           tcpdump               # packet capture for network debugging
-          unattended-upgrades)  # installs Debian security fixes daily (configured below)
+          unattended-upgrades   # installs Debian security fixes daily (configured below)
+          bluez)                # Bluetooth daemon: Home Assistant detects phones/watches at home
 SECRETS_URL="$BOOTSTRAP_RAW/secrets.age"
 CONFIG_TXT=/boot/firmware/config.txt; [ -f "$CONFIG_TXT" ] || CONFIG_TXT=/boot/config.txt   # older Pi OS
 
@@ -83,7 +83,7 @@ die()  { printf '\n\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 # Report only failures of the main shell, not harmless non-matches inside $(...) subshells.
 trap '[ "$BASH_SUBSHELL" -eq 0 ] && printf "\n\033[1;31mFailed during: %s (line %s)\033[0m\nFix the problem and re-run; completed steps are skipped.\n" "$STEP" "$LINENO" >&2' ERR
 
-# The git-crypt key lives in a temp file between question 1/5 and the unlock step; always shred it.
+# The git-crypt key lives in a temp file between question 1/4 and the unlock step; always shred it.
 KEYFILE=""
 BUNDLE_DIR=""
 cleanup() {
@@ -187,10 +187,10 @@ if [ "$CHECK_SECRETS" -eq 1 ]; then
   exit 0
 fi
 
-printf '\n\033[1mFive questions first; everything after them runs unattended.\033[0m\n'
+printf '\n\033[1mFour questions first; everything after them runs unattended.\033[0m\n'
 
 # =========================================================================================
-ques "Question 1/5  GitHub access and secrets"
+ques "Question 1/4  GitHub access and secrets"
 if [ "$DO_STACK" -eq 0 ]; then
   ok "not needed (--no-stack)"
 else
@@ -267,7 +267,7 @@ else
 fi
 
 # =========================================================================================
-ques "Question 2/5  Wi-Fi chip"
+ques "Question 2/4  Wi-Fi chip"
 if overlay_set disable-wifi; then
   ok "Wi-Fi chip already disabled (dtoverlay=disable-wifi in $CONFIG_TXT)"; WANT_WIFI_OFF=0
 else
@@ -283,17 +283,8 @@ else
 fi
 
 # =========================================================================================
-ques "Question 3/5  Bluetooth chip"
-if overlay_set disable-bt; then
-  ok "Bluetooth chip already disabled (dtoverlay=disable-bt in $CONFIG_TXT)"; WANT_BT_OFF=0
-else
-  a="${DISABLE_BT:-}"; [ -n "$a" ] || a="$(ask "    Do you want to disable bluetooth chip: [y/N] ")"
-  if is_yes "$a"; then WANT_BT_OFF=1; ok "will disable the Bluetooth chip"; else WANT_BT_OFF=0; ok "keeping Bluetooth"; fi
-fi
-
-# =========================================================================================
 # Releases are annotated tags stable-v1, stable-v2, ... on the docker repo; main is the newest code.
-ques "Question 4/5  Docker stack version"
+ques "Question 3/4  Docker stack version"
 if [ "$DO_STACK" -eq 0 ]; then
   ok "not needed (--no-stack)"; STACK_REF=main
 else
@@ -332,7 +323,7 @@ fi
 # Claude Code + Remote Control (claude-remote.sh): needs you for the claude.ai sign-in and the
 # one-time "Trust ~/claude?" answer, so it runs here, before the unattended part. Independent of
 # the Docker stack, so --no-stack still offers it.
-ques "Question 5/5  Claude Code Remote Control (use this Pi from the Claude mobile app)"
+ques "Question 4/4  Claude Code Remote Control (use this Pi from the Claude mobile app)"
 if systemctl is-enabled --quiet claude-remote.service 2>/dev/null; then
   a=yes; ok "already set up; re-checking it (asks for a sign-in only if the old one expired)"
 else
@@ -504,17 +495,26 @@ add_overlay() {  # add_overlay <name>: append under the final [all] section of c
   NEED_REBOOT=1
 }
 if [ "$WANT_WIFI_OFF" -eq 1 ]; then add_overlay disable-wifi; ok "added dtoverlay=disable-wifi"; fi
-if [ "$WANT_BT_OFF" -eq 1 ]; then
-  add_overlay disable-bt; ok "added dtoverlay=disable-bt"
-  # No chip -> bluetoothd would only log errors at every boot.
-  sudo systemctl disable --now bluetooth >/dev/null 2>&1 && ok "disabled the bluetooth service" || true
+# Bluetooth is always on (2026-11-30): Home Assistant uses the built-in chip to tell who is home
+# (phones and watches nearby, detected without connecting). Older installs asked and may have
+# disabled it, so remove that overlay; the chip only appears after a reboot.
+if overlay_set disable-bt; then
+  [ "$NEED_REBOOT" -eq 1 ] || { sudo cp -p "$CONFIG_TXT" "$CONFIG_TXT.bak.$(date +%Y%m%d-%H%M%S)"; info "backed up $CONFIG_TXT"; }
+  sudo sed -i '/^dtoverlay=disable-bt$/d' "$CONFIG_TXT"; NEED_REBOOT=1; ok "removed dtoverlay=disable-bt (Bluetooth back on)"
+fi
+# bluetoothd is what HA talks to (over D-Bus). hciuart attaches the chip on older Pi OS; newer ones
+# don't ship it, so it is optional.
+if systemctl is-enabled bluetooth >/dev/null 2>&1; then ok "bluetooth service enabled"
+else sudo systemctl enable --now bluetooth >/dev/null 2>&1 && ok "enabled the bluetooth service"; fi
+if systemctl cat hciuart >/dev/null 2>&1 && ! systemctl is-enabled hciuart >/dev/null 2>&1; then
+  sudo systemctl enable hciuart >/dev/null 2>&1 && ok "enabled hciuart"
 fi
 [ "$NEED_REBOOT" -eq 1 ] || ok "no changes"
 
 if [ "$DO_STACK" -eq 0 ]; then
   step "Done (--no-stack)"
   info "Log out and back in (or run: exec zsh) to start using zsh."
-  [ "$NEED_REBOOT" -eq 1 ] && warn "Reboot to switch the chip(s) off: sudo reboot"
+  [ "$NEED_REBOOT" -eq 1 ] && warn "Reboot to apply the chip changes: sudo reboot"
   exit 0
 fi
 
@@ -607,7 +607,7 @@ step "Step 7/8  Unlock secrets (git-crypt)"
 if ! is_locked; then
   ok "already unlocked"
 else
-  [ -n "$KEYFILE" ] && [ -s "$KEYFILE" ] || die "repo is encrypted but no git-crypt key was given (re-run and paste it at question 1/5)"
+  [ -n "$KEYFILE" ] && [ -s "$KEYFILE" ] || die "repo is encrypted but no git-crypt key was given (re-run and paste it at question 1/4)"
   (cd "$STACK_DIR" && git-crypt unlock "$KEYFILE") || die "git-crypt unlock failed (wrong key?)"
   is_locked && die "files still encrypted after unlock"
   ok "unlocked (.env readable; key kept only in $STACK_DIR/.git/git-crypt/keys/)"
@@ -803,6 +803,6 @@ rm -f "$rd_tmp"
 step "Finished"
 info "Log out and back in (or run: exec zsh) for zsh and the docker group to take effect."
 info "If a container is unhealthy, see the Troubleshooting table in $STACK_DIR/RESTORE.md"
-[ "$NEED_REBOOT" -eq 1 ] && warn "Reboot to switch the chip(s) off: sudo reboot   (containers restart automatically)"
+[ "$NEED_REBOOT" -eq 1 ] && warn "Reboot to apply the chip changes: sudo reboot   (containers restart automatically)"
 printf '\n\033[1mNext: read ~/README (how to ssh, wireguard, shares, ...):   cat ~/README\033[0m\n'
 exit 0
