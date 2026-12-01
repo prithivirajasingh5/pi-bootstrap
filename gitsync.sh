@@ -12,6 +12,8 @@
 #   both (diverged)        -> nothing; you are told, because merging is a decision
 #   local edits touch files that incoming commits change -> nothing; you are told
 #   detached HEAD (e.g. a stable-vN tag checked out) or no upstream -> left alone
+#   repo has a .gitsync-autocommit file (claude-home) -> local edits committed first, then pushed;
+#                                 if GitHub changed too, rebased on it (reported only if lines clash)
 #   on GitHub but missing here -> cloned (+ git-crypt unlock), except claude-backup and the names in
 #                                 ~/claude/.gitsync-ignore (one per line: your opt-out per device)
 #
@@ -80,6 +82,20 @@ EOF
   if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != yes ]; then
     if sudo -n loginctl enable-linger "$USER" 2>/dev/null; then echo "    ✓ linger enabled: syncs even when logged out"
     else echo "    ! linger is off: syncing runs only while $USER is logged in (sudo loginctl enable-linger $USER to change)"; fi
+  fi
+  # One pass now: clones every missing repo, including claude-home with the shared rules.
+  echo "    … first sync pass (clones missing repos)"; "$bin" || true
+  # ~/claude/CLAUDE.md -> the shared rules in claude-home, the same file on every device.
+  local shared="$ROOT/claude-home/CLAUDE.md" md="$ROOT/CLAUDE.md"
+  if [ ! -f "$shared" ]; then
+    echo "    ! $shared missing (claude-home not cloned?): $md left as it is"
+  elif [ "$(readlink "$md" 2>/dev/null)" = "$shared" ]; then
+    echo "    ✓ $md -> $shared (shared rules)"
+  else
+    if [ -e "$md" ] && ! cmp -s "$md" "$shared"; then
+      local bak; bak="$md.bak.$(date +%Y%m%d-%H%M%S)"; mv "$md" "$bak"; echo "    ✓ kept the old device-only rules as $bak"
+    fi
+    ln -sfn "$shared" "$md" && echo "    ✓ linked $md -> $shared (shared rules, synced by gitsync)"
   fi
 }
 
@@ -159,11 +175,31 @@ for d in "${dirs[@]}"; do
     fi
   fi
 
+  # Repos marked .gitsync-autocommit (claude-home: the shared CLAUDE.md) commit their own edits.
+  autocommit=0; [ -e "$d/.gitsync-autocommit" ] && autocommit=1
+  if [ "$autocommit" = 1 ] && [ -n "$(git -C "$d" status --porcelain)" ]; then
+    files="$(git -C "$d" status --porcelain | awk '{print $NF}' | paste -sd' ' -)"
+    if git -C "$d" add -A && git -C "$d" commit -qm "Edited on $HOST: $files (auto-commit by gitsync)"; then
+      log "$name: auto-committed $files"; say "$name: auto-committed local edits ($files)"
+    fi
+  fi
+
   if ! err="$(timeout 60 git -C "$d" fetch -q origin 2>&1)"; then
     notify "$name" "git fetch failed: ${err:0:300}"; say "$name: FETCH FAILED: $err"; continue
   fi
   ahead=$(git -C "$d" rev-list --count "$up..HEAD")
   behind=$(git -C "$d" rev-list --count "HEAD..$up")
+
+  # Both devices edited an auto-commit repo: replay ours on top of GitHub's. Works unless the same
+  # lines changed; then it is undone and reported.
+  if [ "$autocommit" = 1 ] && [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
+    if timeout 120 git -C "$d" pull -q --rebase >/dev/null 2>&1; then
+      log "$name: rebased $ahead local commit(s) onto $behind from GitHub"; say "$name: combined local and GitHub edits (rebase)"
+      behind=0; ahead=$(git -C "$d" rev-list --count "$up..HEAD")
+    else
+      git -C "$d" rebase --abort 2>/dev/null
+    fi
+  fi
 
   if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
     notify "$name" "diverged: $ahead local and $behind GitHub commits on $branch. Not merged automatically; run /gitsync in Claude to sort it out."
