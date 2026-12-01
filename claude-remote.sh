@@ -4,7 +4,7 @@
 #
 #   bash <(curl -fsSL https://raw.githubusercontent.com/prithivirajasingh5/pi-bootstrap/main/claude-remote.sh)
 #
-# Run as your normal user (pi) in an interactive SSH session. bootstrap.sh runs it too (question 4/4).
+# Run as your normal user (pi) in an interactive SSH session. bootstrap.sh runs it too (question 3/3).
 # Safe to re-run: every step checks first and skips what is already done.
 #
 #   1. installs Claude Code (Anthropic's native installer -> ~/.local/bin/claude)
