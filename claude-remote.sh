@@ -129,19 +129,27 @@ put opi-claude/hooks/sync-check.sh "$HOME/.claude/hooks/sync-check.sh" 0755 && o
 gs_tmp="$(mktemp -d)"; mkdir -p "$gs_tmp/opi-claude/commands"
 fetch gitsync.sh "$gs_tmp/gitsync.sh"; fetch opi-claude/commands/gitsync.md "$gs_tmp/opi-claude/commands/gitsync.md"
 bash "$gs_tmp/gitsync.sh" --install; rm -rf "$gs_tmp"
-python3 - "$HOME/.claude/settings.json" <<'PY'
+# Settings: the session-start sync check, and every session's default permission mode
+# (permissions.defaultMode; without it new sessions start in Manual, not in $PERMISSION_MODE).
+python3 - "$HOME/.claude/settings.json" "$PERMISSION_MODE" <<'PY'
 import json, os, sys
-path = sys.argv[1]
+path, mode = sys.argv[1], sys.argv[2]
 try: d = json.load(open(path))
 except (OSError, ValueError): d = {}
+changed = False
 hook = {"matcher": "startup", "hooks": [{"type": "command", "command": "$HOME/.claude/hooks/sync-check.sh",
         "timeout": 60, "statusMessage": "Checking repo sync state\u2026"}]}
 starts = d.setdefault("hooks", {}).setdefault("SessionStart", [])
 if not any("sync-check.sh" in h.get("command", "") for e in starts for h in e.get("hooks", [])):
-    starts.append(hook)
+    starts.append(hook); changed = True
+    print("    \u2713 session-start sync check enabled in", path)
+perms = d.setdefault("permissions", {})
+if perms.get("defaultMode") != mode:
+    perms["defaultMode"] = mode; changed = True
+    print("    \u2713 default permission mode for new sessions:", mode)
+if changed:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     json.dump(d, open(path, "w"), indent=2)
-    print("    \u2713 session-start sync check enabled in", path)
 PY
 # git-crypt for new projects: the owner's PUBLIC key only (the private key never comes here).
 gpg_key=36495943FBDA0DF535B6FBA2E9A09FE2F41B0BFC
