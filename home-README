@@ -63,5 +63,6 @@ Health and setup
   SSD watcher log (smartd)                journalctl -u smartmontools --no-pager | tail
   re-run the Pi setup (safe to repeat)    bash ~/claude/pi-bootstrap/bootstrap.sh
   door auto-unlock on/off                  set DOOR_AUTO_UNLOCK=on|off in ~/claude/docker/.env, then: cd ~/claude/docker && docker compose up -d --force-recreate homeassistant
+  HA phone alert volume                   set HA_ALERT_VOLUME=<percent> in ~/claude/docker/.env, then: cd ~/claude/docker && docker compose up -d --force-recreate homeassistant
   change Wi-Fi networks                   edit WIFI1_*/WIFI2_* in ~/claude/docker/.env, then: wifi-from-env
   saved Wi-Fi networks                    nmcli connection show
