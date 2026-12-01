@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# =============================================================================
+# gitsync — keep every repo in ~/claude identical to GitHub, on every device (laptop + Pi)
+#
+#   gitsync              one quiet pass (what the timer runs every 2 minutes)
+#   gitsync --verbose    same pass with a line per repo (what /gitsync in Claude runs)
+#   gitsync --install    install this script, the 2-minute timer and the /gitsync command
+#
+# For each repo in ~/claude/* (plus ~/claude-backup), skipping folders with a .local-only marker:
+#   behind GitHub          -> git pull --ff-only (with --autostash when there are local edits)
+#   ahead of GitHub        -> git push            (house rule: every commit goes to GitHub)
+#   both (diverged)        -> nothing; you are told, because merging is a decision
+#   local edits touch files that incoming commits change -> nothing; you are told
+#   detached HEAD (e.g. a stable-vN tag checked out) or no upstream -> left alone
+#
+# Offline: if github.com can't be reached the pass exits quietly; the next timer run after the
+# device is back online catches up. Problems are sent once (not every 2 minutes) via Telegram
+# (~/claude/docker's messenger) and, on a desktop, notify-send. Every action goes to the journal:
+#   journalctl --user -u gitsync -n 50
+# =============================================================================
+set -uo pipefail
+
+ROOT="${GITSYNC_ROOT:-$HOME/claude}"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/gitsync"
+MESSENGER="${GITSYNC_MESSENGER:-$HOME/claude/docker/python-jobs/jobs/messenger}"
+HOST="$(hostname)"
+VERBOSE=0
+
+say()  { [ "$VERBOSE" = 1 ] && printf '%s\n' "$*"; }
+log()  { [ "$VERBOSE" = 1 ] || printf '%s\n' "$*"; }   # timer runs: stdout = the journal
+
+install_all() {
+  local src_dir bin unit_dir cmd_dir raw
+  src_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  raw="https://raw.githubusercontent.com/prithivirajasingh5/pi-bootstrap/main"
+  bin="$HOME/.local/bin/gitsync"; unit_dir="$HOME/.config/systemd/user"; cmd_dir="$HOME/.claude/commands"
+  mkdir -p "$(dirname "$bin")" "$unit_dir" "$cmd_dir"
+  install -m 0755 "${BASH_SOURCE[0]}" "$bin" && echo "    ✓ installed $bin"
+  if [ -f "$src_dir/opi-claude/commands/gitsync.md" ]; then
+    install -m 0644 "$src_dir/opi-claude/commands/gitsync.md" "$cmd_dir/gitsync.md"
+  else
+    curl -fsSL "$raw/opi-claude/commands/gitsync.md" -o "$cmd_dir/gitsync.md"
+  fi && echo "    ✓ installed /gitsync ($cmd_dir/gitsync.md)"
+  cat > "$unit_dir/gitsync.service" <<'EOF'
+[Unit]
+Description=Sync ~/claude repos with GitHub (gitsync)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/gitsync
+Nice=10
+TimeoutStartSec=10min
+EOF
+  cat > "$unit_dir/gitsync.timer" <<'EOF'
+[Unit]
+Description=Run gitsync every 2 minutes (catches up within 2 minutes of coming back online)
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl --user daemon-reload
+  systemctl --user enable --now gitsync.timer >/dev/null 2>&1 && echo "    ✓ gitsync.timer enabled (every 2 minutes)"
+  # Without linger, user timers only run while you are logged in.
+  if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != yes ]; then
+    if sudo -n loginctl enable-linger "$USER" 2>/dev/null; then echo "    ✓ linger enabled: syncs even when logged out"
+    else echo "    ! linger is off: syncing runs only while $USER is logged in (sudo loginctl enable-linger $USER to change)"; fi
+  fi
+}
+
+case "${1:-}" in
+  --install) install_all; exit 0 ;;
+  --verbose|-v) VERBOSE=1 ;;
+  "") ;;
+  *) echo "usage: gitsync [--verbose | --install]" >&2; exit 2 ;;
+esac
+
+mkdir -p "$STATE"
+# One pass at a time: the timer and /gitsync must not pull into the same repo at once.
+exec 9>"$STATE/lock"
+flock -w 120 9 || { say "another gitsync is still running; try again shortly"; exit 0; }
+
+if ! timeout 10 git ls-remote https://github.com/prithivirajasingh5/pi-bootstrap.git HEAD >/dev/null 2>&1; then
+  say "GitHub is unreachable (offline?): nothing done; the timer retries every 2 minutes."
+  exit 0
+fi
+
+# notify <repo> <message>: tell the user about a problem once; repeated passes stay silent until
+# the message changes or the problem goes away (clear <repo>).
+notify() {
+  local f="$STATE/problem-$1" msg="gitsync on $HOST: $1: $2"
+  [ -f "$f" ] && [ "$(cat "$f")" = "$msg" ] && return 0
+  printf '%s' "$msg" > "$f"
+  log "PROBLEM $1: $2"
+  [ -x "$MESSENGER" ] && timeout 60 "$MESSENGER" -- "$msg" >/dev/null 2>&1
+  if command -v notify-send >/dev/null && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    notify-send -a gitsync "gitsync: $1" "$2" 2>/dev/null
+  fi
+  return 0
+}
+resolved() { rm -f "$STATE/problem-$1"; }
+
+dirs=()
+for d in "$ROOT"/*/ "$HOME/claude-backup/"; do
+  [ -d "$d.git" ] || continue
+  [ -e "$d.local-only" ] && continue
+  dirs+=("${d%/}")
+done
+
+for d in "${dirs[@]}"; do
+  name="$(basename "$d")"
+  git -C "$d" remote get-url origin >/dev/null 2>&1 || { say "$name: no GitHub remote, skipped"; continue; }
+  branch="$(git -C "$d" branch --show-current)"
+  if [ -z "$branch" ]; then
+    say "$name: detached HEAD ($(git -C "$d" describe --tags --always 2>/dev/null)), left alone"; resolved "$name"; continue
+  fi
+  up="$(git -C "$d" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" || { say "$name: branch $branch has no upstream, left alone"; continue; }
+
+  if ! err="$(timeout 60 git -C "$d" fetch -q origin 2>&1)"; then
+    notify "$name" "git fetch failed: ${err:0:300}"; say "$name: FETCH FAILED: $err"; continue
+  fi
+  ahead=$(git -C "$d" rev-list --count "$up..HEAD")
+  behind=$(git -C "$d" rev-list --count "HEAD..$up")
+
+  if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
+    notify "$name" "diverged: $ahead local and $behind GitHub commits on $branch. Not merged automatically; run /gitsync in Claude to sort it out."
+    say "$name: DIVERGED ($ahead ahead, $behind behind) — needs a manual merge/rebase"; continue
+  fi
+
+  if [ "$behind" -gt 0 ]; then
+    # Tracked files with real content edits (a chmod-only change shows as 0/0 and is safe to stash).
+    edited="$(git -C "$d" diff HEAD --numstat | awk '!($1=="0" && $2=="0") {print $3}')"
+    incoming="$(git -C "$d" diff --name-only HEAD "$up")"
+    overlap="$(comm -12 <(sort -u <<<"$edited") <(sort -u <<<"$incoming") | grep -v '^$' | paste -sd, -)"
+    if [ -n "$overlap" ]; then
+      notify "$name" "$behind new commits on GitHub, but local uncommitted edits touch the same files ($overlap). Not pulled; commit or discard them, or run /gitsync."
+      say "$name: NOT PULLED — $behind behind, local edits overlap incoming changes: $overlap"; continue
+    fi
+    if err="$(timeout 120 git -C "$d" pull -q --ff-only --autostash 2>&1)"; then
+      log "$name: pulled $behind commit(s) from $up"; say "$name: pulled $behind commit(s)"; resolved "$name"
+    else
+      notify "$name" "git pull failed: ${err:0:300}"; say "$name: PULL FAILED: $err"
+    fi
+    continue
+  fi
+
+  if [ "$ahead" -gt 0 ]; then
+    if err="$(timeout 120 git -C "$d" push -q 2>&1)"; then
+      log "$name: pushed $ahead commit(s) to $up"; say "$name: pushed $ahead commit(s)"; resolved "$name"
+    else
+      notify "$name" "git push failed: ${err:0:300}"; say "$name: PUSH FAILED: $err"
+    fi
+    continue
+  fi
+
+  resolved "$name"
+  dirty=$(git -C "$d" status --porcelain | wc -l)
+  if [ "$dirty" -gt 0 ]; then say "$name: in sync with GitHub ($dirty uncommitted local change(s), not synced until committed)"
+  else say "$name: in sync"; fi
+done
+exit 0
