@@ -20,7 +20,7 @@ Then present a concise summary table or bullet list with one of these states per
 
 After the table, list every required action as a numbered list, for example:
 1. Pull `claude-backup` (1 commit behind)
-2. Commit + push `docker` (2 untracked files: `bin-autox.sh`, `rolling-to-base.sh`)
+2. Commit + push `docker` (2 uncommitted files)
 3. Create private GitHub repo for `new-project`
 
 If there are no actions needed, say "All repos are in sync — nothing to do."
