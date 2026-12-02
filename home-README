@@ -5,7 +5,7 @@ Details: ~/claude/docker/README.md, ~/claude/docker/RESTORE.md, ~/claude/pi-boot
 SSH
   into the router (from this Pi)          ssh router
   into the laptop (from this Pi)          ssh laptop
-  laptop vitals (battery, temps, ...)     send "laptop v" to the bot
+  laptop vitals (battery, temps, ...)     send "laptop" to the bot
   let a new device ssh in (any phone)     paste its .pub line to the Telegram bot (or add it to authorized_keys_opi on github.com/prithivirajasingh5/authorized-keys, live in 2 min)
   Pi / GitHub lost its SSH key list       send "keys restore" to the bot (when keysync offers it)
   into this Pi (from another device)      ssh -i ~/.ssh/opi_ed25519 pi@192.168.1.11
@@ -44,8 +44,8 @@ Router and network
 
 Telegram bot
   list its commands                       send "ls" to the bot
-  Pi vitals (RAM, CPU, temp, torrents...)  send "v" (or "vitals") to the bot
-  router health + who is connected        send "router v" to the bot
+  Pi vitals (RAM, CPU, temp, torrents...)  send "pi" (or "v") to the bot
+  router health + who is connected        send "router" to the bot
   run a command on the Pi from the phone  send "cmd ls movies" to the bot (runs as pi in ~)
   IP addresses of the Pi and router       send "ip" to the bot
   devices on the network / block one      send "router ls" / "router tv block 30m"
