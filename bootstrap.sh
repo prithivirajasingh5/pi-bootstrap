@@ -761,6 +761,21 @@ if [ -f "$STACK_DIR/host/container-watchdog.timer" ]; then
   ok "container-watchdog timer enabled (every 5 min; logs: journalctl -u container-watchdog)"
 fi
 
+# Boot order (docker repo's host/docker-stack-up.*): Docker's own restart at boot ignores compose's
+# depends_on, so qbittorrent (network of gluetun) was tried before gluetun ran and never retried.
+# This unit runs `docker compose up -d --no-recreate` once after docker.service, so compose starts
+# qbittorrent after a healthy gluetun. Enabled for boot only: this script starts the stack itself.
+if [ -f "$STACK_DIR/host/docker-stack-up.service" ]; then
+  new_unit="$(sed -E -e "s#/home/pi/(claude/)?docker#$STACK_DIR#g" -e "s#^User=pi\$#User=$USER#" \
+    "$STACK_DIR/host/docker-stack-up.service")"
+  if [ "$(cat /etc/systemd/system/docker-stack-up.service 2>/dev/null)" != "$new_unit" ]; then
+    printf '%s\n' "$new_unit" | sudo tee /etc/systemd/system/docker-stack-up.service >/dev/null
+    sudo systemctl daemon-reload
+  fi
+  sudo systemctl enable docker-stack-up.service >/dev/null 2>&1
+  ok "docker-stack-up enabled (at boot: qbittorrent after a healthy gluetun; logs: journalctl -u docker-stack-up -b)"
+fi
+
 # SSH: keys only. With passwords on, anything on the LAN or a WireGuard tunnel could guess pi's
 # password, and pi has passwordless sudo. The owner's key (private half backed up in the private
 # ssh-keys repo, with instructions) is authorized first, so this can't lock the owner out.
