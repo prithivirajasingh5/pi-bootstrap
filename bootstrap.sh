@@ -652,7 +652,7 @@ fi
 
 # Laptop SSH for typing `ssh laptop` on the Pi (and later the bot's `laptop poweroff`). Same pattern as the
 # router: key + pinned host key live in the docker .env; the laptop side (sshd, keys only, this key
-# allowed only from 192.168.1.11) is the laptop-wake repo's install.sh. HostKeyAlias keeps the pinned key
+# allowed only from 192.168.1.11) is the laptop-bootstrap repo's install.sh. HostKeyAlias keeps the pinned key
 # valid if the laptop's IP changes. The laptop is often off: a failed test is only a note, not a warning.
 lp_key="$(env_get LAPTOP_SSH_KEY_B64)"; lp_hostkey="$(env_get LAPTOP_HOSTKEY)"; lp_target="$(env_get LAPTOP)"
 if [ -z "$lp_key" ] || [ -z "$lp_hostkey" ] || [ -z "$lp_target" ] || is_locked; then
