@@ -602,6 +602,24 @@ cleanup
 # The key is ed25519: dropbear 2024.86 on the DD-WRT router (r58850, since 2026-11-29) offers only
 # ssh-ed25519. Releases older than netblock have no NETBLOCK_* and are skipped.
 env_get() { { grep -m1 "^$1=" "$STACK_DIR/.env" 2>/dev/null || true; } | cut -d= -f2-; }
+# ssh_block BLOCK: put BLOCK (first line = begin marker, last = end marker) into ~/.ssh/config in place of
+# its old copy, or append it if there is none; other lines stay where they are, runs of blank lines are
+# squeezed. Returns 0 if the file changed. (Until 2026-12-05 each block was cut and re-appended, so the
+# router and laptop blocks swapped every run and blank lines piled up at the top: never "up to date".)
+ssh_block() {
+  local cfg="$HOME/.ssh/config" tmp; tmp="$(mktemp)"
+  touch "$cfg"; chmod 600 "$cfg"
+  SSHB="$1" awk '
+    BEGIN { n = split(ENVIRON["SSHB"], L, "\n"); b = L[1]; e = L[n] }
+    function out(x) { if (x == "" && (blank || !started)) return; blank = (x == ""); started = 1; print x }
+    $0 == b { for (i = 1; i <= n; i++) out(L[i]); skip = 1; done = 1; next }
+    skip { if ($0 == e) skip = 0; next }
+    { out($0) }
+    END { if (!done) { if (started && !blank) print ""; for (i = 1; i <= n; i++) print L[i] } }
+  ' "$cfg" > "$tmp"
+  if cmp -s "$tmp" "$cfg"; then rm -f "$tmp"; return 1; fi
+  cat "$tmp" > "$cfg"; rm -f "$tmp"
+}
 nb_key="$(env_get NETBLOCK_SSH_KEY_B64)"; nb_hostkey="$(env_get NETBLOCK_ROUTER_HOSTKEY)"
 nb_target="$(env_get NETBLOCK_ROUTER)"; nb_target="${nb_target:-root@192.168.1.1}"
 if [ -z "$nb_key" ] || [ -z "$nb_hostkey" ] || is_locked; then
@@ -634,12 +652,7 @@ Host router ${nb_target#*@}
     UserKnownHostsFile ~/.ssh/netblock_known_hosts
     StrictHostKeyChecking yes
 $nb_end"
-  touch "$HOME/.ssh/config"; chmod 600 "$HOME/.ssh/config"
-  nb_rest="$(awk -v b="$nb_begin" -v e="$nb_end" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$HOME/.ssh/config")"
-  nb_new="$(printf '%s%s%s\n' "$nb_rest" "${nb_rest:+$'\n\n'}" "$nb_block")"
-  if [ "$(cat "$HOME/.ssh/config")" != "$nb_new" ]; then
-    printf '%s\n' "$nb_new" > "$HOME/.ssh/config"; nb_changed+=(config)
-  fi
+  if ssh_block "$nb_block"; then nb_changed+=(config); fi
   rm -f "$nb_tmp"
   if [ ${#nb_changed[@]} -eq 0 ]; then ok "router SSH files already up to date"
   else ok "router SSH: wrote ${nb_changed[*]} (~/.ssh/netblock_*, 'Host router' in ~/.ssh/config)"; fi
@@ -670,9 +683,21 @@ else
     lp_changed+=(known_hosts)
   fi
   lp_begin="# >>> pi-bootstrap: laptop >>>"; lp_end="# <<< pi-bootstrap: laptop <<<"
+  # Same address order as the bot (docker python-jobs/jobs/laptop.py `where`): home Ethernet, home Wi-Fi
+  # (cable out), else the router-VPN address (away). `Match exec` probes port 22 for 1 s; ssh keeps the
+  # first HostName it reads, so the Match blocks come before `Host laptop`, whose HostName is the last resort.
+  lp_eth="${lp_target#*@}"; lp_wifi="$(env_get LAPTOP_WIFI)"; lp_wifi="${lp_wifi:-192.168.1.14}"
+  lp_vpn="$(env_get LAPTOP_VPN)"; lp_vpn="${lp_vpn:-10.98.98.3}"
+  lp_match=""
+  for lp_ip in "$lp_eth" "$lp_wifi"; do
+    lp_match+="Match originalhost laptop exec \"timeout 1 bash -c '</dev/tcp/$lp_ip/22' 2>/dev/null\"
+    HostName $lp_ip
+"
+  done
   lp_block="$lp_begin
+$lp_match
 Host laptop
-    HostName ${lp_target#*@}
+    HostName $lp_vpn
     User ${lp_target%@*}
     IdentityFile ~/.ssh/laptop
     IdentitiesOnly yes
@@ -681,12 +706,7 @@ Host laptop
     StrictHostKeyChecking yes
     ConnectTimeout 5
 $lp_end"
-  touch "$HOME/.ssh/config"; chmod 600 "$HOME/.ssh/config"
-  lp_rest="$(awk -v b="$lp_begin" -v e="$lp_end" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$HOME/.ssh/config")"
-  lp_new="$(printf '%s%s%s\n' "$lp_rest" "${lp_rest:+$'\n\n'}" "$lp_block")"
-  if [ "$(cat "$HOME/.ssh/config")" != "$lp_new" ]; then
-    printf '%s\n' "$lp_new" > "$HOME/.ssh/config"; lp_changed+=(config)
-  fi
+  if ssh_block "$lp_block"; then lp_changed+=(config); fi
   if [ ${#lp_changed[@]} -eq 0 ]; then ok "laptop SSH files already up to date"
   else ok "laptop SSH: wrote ${lp_changed[*]} (~/.ssh/laptop*, 'Host laptop' in ~/.ssh/config)"; fi
   if ssh -n -o BatchMode=yes laptop true 2>/dev/null; then ok "ssh laptop works"
