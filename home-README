@@ -41,6 +41,7 @@ Router and network
   put our router scripts back             bash ~/claude/docker/router/install.sh --enable
   network watch summary                   cat ~/claude/docker/shared/netwatch/summary.txt
   network watch alerts                    tail ~/claude/docker/shared/netwatch/alerts.jsonl
+  internet outages + IoT Wi-Fi drops      echo "cat /jffs/devlog/net-events.log" | docker exec -i -w /scripts telegram python3 -c "import netblock,sys; print(netblock.Router().run(sys.stdin.read()))" | while read t r; do [ -z "$t" ] || echo "$(date -d @$t "+%a %d %T") $r"; done
 
 Telegram bot
   list its commands                       send "ls" to the bot
