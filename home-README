@@ -41,6 +41,9 @@ Router and network
   put our router scripts back             bash ~/claude/docker/router/install.sh --enable
   network watch summary                   cat ~/claude/docker/shared/netwatch/summary.txt
   network watch alerts                    tail ~/claude/docker/shared/netwatch/alerts.jsonl
+  router logs today (all, 60 days kept)   less ~/claude/docker/shared/syslog/router/$(date +%F).log
+  one device in the router logs           grep -i <mac or ip> ~/claude/docker/shared/syslog/router/*.log
+  Wi-Fi joins/leaves today (every SSID)   grep net-events: ~/claude/docker/shared/syslog/router/$(date +%F).log
   internet outages + IoT Wi-Fi drops      echo "cat /jffs/devlog/net-events.log" | docker exec -i -w /scripts telegram python3 -c "import netblock,sys; print(netblock.Router().run(sys.stdin.read()))" | while read t r; do [ -z "$t" ] || echo "$(date -d @$t "+%a %d %T") $r"; done
 
 Telegram bot
