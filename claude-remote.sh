@@ -67,7 +67,7 @@ put() {
 logged_in() { "$CLAUDE" auth status >/dev/null 2>&1; }
 
 step "Preflight"
-[ "$(id -u)" -ne 0 ] || die "Run as your normal user (pi), not root."
+[ "$(id -u)" -ne 0 ] || die "Run as your normal user (pi / user), not root."
 [ -e /dev/tty ] || die "No terminal for the sign-in. Run it from an interactive SSH session."
 case "$PERMISSION_MODE" in default|acceptEdits|auto|bypassPermissions|dontAsk|plan) ;;
   *) die "CLAUDE_PERMISSION_MODE=$PERMISSION_MODE is not a known mode" ;; esac
@@ -98,7 +98,7 @@ fi
 # =========================================================================================
 step "3/7  GitHub (gh CLI: push to all your repos, create repos, releases)"
 if ! command -v gh >/dev/null; then
-  sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq gh >/dev/null; ok "installed gh"
+  sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -o DPkg::Lock::Timeout=600 install -y -qq gh >/dev/null; ok "installed gh"
 fi
 if gh auth status >/dev/null 2>&1; then
   ok "gh signed in as $(gh api user --jq .login 2>/dev/null)"

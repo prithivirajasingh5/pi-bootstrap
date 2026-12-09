@@ -112,7 +112,7 @@ for name, n in c.most_common(10): print(f"{n:7} {name}")'
   echo "Docker DNS lookups that timed out: $(journalctl -u docker --since "$SINCE" --no-pager -q -o cat | grep -c 'failed to query external DNS')"
   journalctl -u docker --since "$SINCE" --no-pager -q -o short-iso | grep 'failed to query external DNS' | cut -c1-13 | uniq -c | sort -rn | head -5 | sed 's/^/  busiest hours: /'
   grep -E '^(nameserver|search)' /etc/resolv.conf
-  echo "link changes:"; journalctl --since "$SINCE" --no-pager -q -o cat | grep -iE 'eth0.*(link is (up|down)|carrier)|NIC Link is' | top 5
+  echo "link changes:"; journalctl --since "$SINCE" --no-pager -q -o cat | grep -iE '(eth[0-9]|en[a-z0-9]+|wl[a-z0-9]+).*(link is (up|down)|carrier)|NIC Link is' | top 5
 
   sec "Home router and network (netwatch)"
   # written hourly by the netwatch container (docker repo: python-jobs/jobs/netwatch.py)

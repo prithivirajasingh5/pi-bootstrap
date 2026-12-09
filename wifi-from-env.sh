@@ -41,7 +41,10 @@ for n in 1 2; do
   have="$(sudo nmcli -s -t -g 802-11-wireless.ssid,802-11-wireless-security.psk,connection.autoconnect,connection.autoconnect-priority connection show "$name" 2>/dev/null | paste -sd'|')" || have=""
   if [ "$have" = "$want" ]; then ok "$name: $ssid (autoconnect $auto, priority $prio) already set"; continue; fi
   if [ -z "$have" ]; then
-    sudo nmcli connection add type wifi ifname wlan0 con-name "$name" ssid "$ssid" >/dev/null
+    # The Wi-Fi device: wlan0 on the Pi, wlp... on a PC.
+    wdev="$(nmcli -t -f DEVICE,TYPE device | awk -F: '$2=="wifi"{print $1; exit}')"
+    [ -n "$wdev" ] || { info "! no Wi-Fi device: $name skipped"; continue; }
+    sudo nmcli connection add type wifi ifname "$wdev" con-name "$name" ssid "$ssid" >/dev/null
   fi
   sudo nmcli connection modify "$name" 802-11-wireless.ssid "$ssid" \
     wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk" \
