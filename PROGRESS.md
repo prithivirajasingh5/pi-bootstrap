@@ -10,14 +10,21 @@ hostname `homeserver`, booting to text mode (`desktop on` starts GNOME), optiona
   device found by type, no sleep/suspend, `desktop` command (`desktop.sh`), GNOME Remote Login (RDP),
   stack not started (nor at boot, nor watched) on a new machine unless answered yes.
   Re-run on opi twice: works, idempotent. Package names and grdctl options checked in an ubuntu:26.04
-  container. **Not yet run on real Ubuntu Desktop.**
+  container.
+- 2026-12-09 Tested on a real **Ubuntu Desktop 26.04.1** install (VM on the laptop, autoinstall: user
+  `user`, host `homeserver`, kernel 7.0) with `bash <(wget -qO- ...) --no-stack`: all steps pass
+  (sudo-rs passwordless sudo, Ubuntu security updates, DNS on `netplan-enp0s2`, zsh, no suspend);
+  second run changes nothing; reboot -> text login on the TV (607 MB used, desktop off); `desktop on`
+  -> RDP from the laptop shows the GNOME login screen; wrong RDP password refused; `desktop off` works.
+  Not covered (needs the secrets bundle, not copied into a VM): GitHub sign-in, clone, unlock, the
+  *Start the stack?* question. Those steps are unchanged from the Pi.
 
 ## In progress
 - Nothing half-done. Waiting for the Beelink to arrive.
 
 ## Next step
-1. Test `bootstrap.sh` in an Ubuntu Desktop 26.04 VM on the laptop (desktop step, RDP from Remmina,
-   text-mode boot, `START_STACK=no` path) before the hardware arrives.
+1. Laptop: no RDP client installed (Remmina missing). Add `remmina` (+ `remmina-plugin-rdp`) to
+   laptop-bootstrap's `bootstrap.sh`. The Ubuntu ISO is kept at `~/vmtest` on the laptop for the USB stick.
 2. Docker stack (repo `docker`) for a second machine:
    - `.env` paths hold `/home/pi` (`MOVIES_PATH`, `MOVIES_ARCHIVE_PATH`, `DOWNLOADS_PATH`);
      `KEYSYNC_SSH_DIR` defaults to `/home/pi/.ssh` in `docker-compose.yml`. Make them per-machine

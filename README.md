@@ -343,6 +343,11 @@ Matches the laptop's look without oh-my-zsh:
 
 ## Testing notes
 
+Ubuntu Desktop 26.04.1 (VM, 2026-12-09): fresh install, then the `wget` one-liner with `--no-stack`:
+every step passes, a re-run changes nothing, it reboots to text mode, `desktop on` + RDP shows the
+login screen, a wrong RDP password is refused. Note: Ubuntu 26.04's `sudo` is sudo-rs (prompt
+`[sudo: authenticate] Password:`); it works the same.
+
 Tested on the live opi (Pi 4, Raspberry Pi OS trixie, Nov 2026): first run installs zsh and the
 plugins; a re-run skips every step; a fresh clone + unlock into a scratch directory via
 `GITCRYPT_KEY_B64` produced a clean, decrypted checkout with no key files left behind. (Deploy keys were
