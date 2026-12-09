@@ -66,7 +66,7 @@ Claude Code
 Health and setup
   health facts now                        AI=0 SEND=0 health-report
   full health report to Telegram          sudo systemctl start health-report
-  SSD health now (SMART)                  sudo smartctl -d sat -H -A /dev/sda
+  SSD health now (SMART)                  sudo smartctl -d sat -H -A /dev/sda   (mini PC: sudo smartctl -H -A /dev/nvme0)
   SSD watcher log (smartd)                journalctl -u smartmontools --no-pager | tail
   re-run the Pi setup (safe to repeat)    bash ~/claude/pi-bootstrap/bootstrap.sh
   door auto-unlock on/off                  set DOOR_AUTO_UNLOCK=on|off in ~/claude/docker/.env, then: cd ~/claude/docker && docker compose up -d --force-recreate homeassistant
@@ -75,3 +75,9 @@ Health and setup
   HA phone alert volume                   set HA_ALERT_VOLUME=<1-7> in ~/claude/docker/.env, then: cd ~/claude/docker && docker compose up -d --force-recreate homeassistant
   change Wi-Fi networks                   edit WIFI1_*/WIFI2_* in ~/claude/docker/.env, then: wifi-from-env
   saved Wi-Fi networks                    nmcli connection show
+
+Desktop (mini PC "homeserver" only; the Pi has none)
+  desktop on / off now                    desktop on   |   desktop off
+  desktop at boot on / off                desktop boot-on   |   desktop boot-off
+  is it on? remote desktop on?            desktop
+  from the laptop (remote desktop)        desktop on (if off), then Remmina -> RDP -> homeserver, user "user" + the remote desktop password
