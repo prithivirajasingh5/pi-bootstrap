@@ -159,7 +159,7 @@ step "Preflight"
 [ -e /dev/tty ] || die "No terminal available for prompts. Run it in a terminal (SSH session or the desktop's Terminal)."
 # What kind of machine: a Raspberry Pi (config.txt, Wi-Fi/BT overlays) and/or one with a desktop
 # (Ubuntu Desktop: GNOME behind the display manager; the desktop step and its question apply).
-IS_PI=0; tr -d '\0' </proc/device-tree/model 2>/dev/null | grep -qi 'raspberry pi' && IS_PI=1
+IS_PI=0; [ -r /proc/device-tree/model ] && tr -d '\0' </proc/device-tree/model | grep -qi 'raspberry pi' && IS_PI=1
 HAS_DESKTOP=0; systemctl cat display-manager.service >/dev/null 2>&1 && HAS_DESKTOP=1
 info "user=$USER  host=$(hostname)  os=$(. /etc/os-release && echo "$PRETTY_NAME")  arch=$(uname -m)"
 info "machine: $([ "$IS_PI" -eq 1 ] && echo 'Raspberry Pi' || echo 'PC')$([ "$HAS_DESKTOP" -eq 1 ] && echo ', with a desktop')"
@@ -169,7 +169,7 @@ step "Step 1/9  Passwordless sudo"
 if sudo -n true 2>/dev/null; then
   ok "already passwordless"
 else
-  info "Raspberry Pi OS normally allows 'pi' to sudo without a password; Imager's setup leaves it out."
+  info "This machine runs services as $USER and needs sudo without a password (like Raspberry Pi OS's 'pi')."
   info "Enter your password once so this can be set up (or Ctrl+C to stop)."
   sudo -v
   tmp="$(mktemp)"
