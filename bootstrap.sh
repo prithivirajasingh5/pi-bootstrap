@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # =============================================================================
-# pi-bootstrap — fresh Raspberry Pi OS  ->  zsh + the "opi" Docker homelab
+# pi-bootstrap — fresh Raspberry Pi OS or Ubuntu Desktop  ->  zsh + the Docker homelab
 #
 #   bash <(curl -fsSL https://raw.githubusercontent.com/prithivirajasingh5/pi-bootstrap/main/bootstrap.sh)
+#   bash <(wget -qO- https://raw.githubusercontent.com/prithivirajasingh5/pi-bootstrap/main/bootstrap.sh)
+#   (the wget form is for Ubuntu Desktop, which has no curl until this script installs it)
+#
+# Two kinds of machine, detected automatically:
+#   Raspberry Pi (opi)          Raspberry Pi OS Lite 64-bit, run over SSH
+#   x86 mini PC (homeserver)    Ubuntu Desktop 26.04 LTS, run in a terminal on the TV. Extra:
+#                               openssh-server, no sleep/suspend, text mode at boot (`desktop on`
+#                               starts GNOME), optional remote desktop (RDP) for the laptop
 #
 # Options:
 #   --no-stack   only shell setup, folders, Wi-Fi and Bluetooth on (no GitHub, clone, unlock or docker start)
@@ -11,8 +19,8 @@
 #                    bundled GitHub token works and the git-crypt and GPG keys are right (changes nothing)
 #   -h, --help
 #
-# Flow: sudo setup -> three questions (1/3 GitHub, 2/3 stack version, 3/3 Claude Code)
-#       -> the rest
+# Flow: sudo setup -> questions (GitHub, stack version, Claude Code; on a desktop machine: desktop
+#       and remote desktop; on a machine that has never run the stack: start it now?) -> the rest
 # runs unattended. Safe to re-run: every step checks first and skips what is already done.
 # Secrets are only ever typed at hidden prompts; nothing secret is stored by this script
 # except what git-crypt itself keeps in ~/claude/docker/.git/git-crypt/keys/ and the router SSH key
@@ -32,6 +40,9 @@
 #   CLAUDE_REMOTE      yes/no — answer question 3/3 (claude-remote.sh also reads CLAUDE_WORKDIR,
 #                      CLAUDE_PERMISSION_MODE, CLAUDE_RC_NAME)
 #   STACK_DIR          where to clone the repo (default ~/claude/docker, like the laptop)
+#   START_STACK        yes/no — on a machine that has never run the stack: start it now?
+#   DESKTOP_AT_BOOT    yes/no — desktop machines: start GNOME at boot (default no: text mode)
+#   REMOTE_DESKTOP     yes/no — desktop machines: allow remote desktop (RDP) from the laptop
 #   RUN_TESTS          no — skip running the stack's tests after it starts (default: run them)
 # =============================================================================
 set -Eeuo pipefail
@@ -49,7 +60,10 @@ GIT_NAME="Prithivirajasingh K"
 GIT_EMAIL="prithivirajasingh5@gmail.com"
 MEDIA_DIRS=(movies movies_archive Downloads)   # must match .env paths
 GPG_KEY=36495943FBDA0DF535B6FBA2E9A09FE2F41B0BFC   # your GPG key: git-crypt in all your repos (bundled in secrets.age)
-PACKAGES=(git git-crypt docker.io docker-compose zsh zsh-syntax-highlighting zsh-autosuggestions curl ca-certificates
+# Compose v2: Debian calls the package docker-compose, Ubuntu docker-compose-v2 (its docker-compose
+# was the old v1). Ubuntu Desktop has no SSH server or curl by default.
+COMPOSE_PKG=docker-compose; [ "$(. /etc/os-release && echo "$ID")" = ubuntu ] && COMPOSE_PKG=docker-compose-v2
+PACKAGES=(git git-crypt docker.io "$COMPOSE_PKG" openssh-server zsh zsh-syntax-highlighting zsh-autosuggestions curl ca-certificates
           nload iftop vnstat    # network: live graph / per-connection / live + daily-monthly history
           smartmontools gh      # SSD health for health-report; GitHub CLI
           tcpdump               # packet capture for network debugging
@@ -66,7 +80,7 @@ for arg in "$@"; do
     --check-secrets) CHECK_SECRETS=1 ;;
     --no-stack) DO_STACK=0 ;;
     --no-start) DO_START=0 ;;
-    -h|--help) sed -n '2,32p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,45p' "$0" 2>/dev/null || true; exit 0 ;;
     *) echo "Unknown option: $arg (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -95,6 +109,11 @@ trap cleanup EXIT
 ask()        { local v; read -r -p "$1" v </dev/tty; printf '%s' "$v"; }
 ask_secret() { local v; read -r -s -p "$1" v </dev/tty; echo >/dev/tty; printf '%s' "$v"; }
 is_yes()     { [[ "${1,,}" =~ ^(y|yes)$ ]]; }
+# apt that waits for the package lock (up to 10 min) instead of failing: on a freshly installed Ubuntu
+# Desktop the automatic updater holds it for a while after the first boot.
+# NEEDRESTART_SUSPEND: skip Debian's needrestart hook, which can stop at an interactive
+# "restart which services?" menu (and floods the terminal with progress bars).
+apt_get() { sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -o DPkg::Lock::Timeout=600 "$@"; }
 
 # Where to read companion files (zshrc) from: next to the script if run from a clone, else GitHub.
 SCRIPT_DIR=""
@@ -112,11 +131,11 @@ gh_token_login() {
   gh auth status >/dev/null 2>&1
 }
 is_locked() { [ "$(head -c 9 "${1:-$STACK_DIR}/.env" 2>/dev/null | tail -c 8)" = "GITCRYPT" ]; }   # [dir]
-overlay_set() { grep -qx "dtoverlay=$1" "$CONFIG_TXT"; }
+overlay_set() { [ -f "$CONFIG_TXT" ] && grep -qx "dtoverlay=$1" "$CONFIG_TXT"; }
 
 # Download secrets.age and decrypt it into BUNDLE_DIR (age prompts for the passphrase on the terminal).
 open_bundle() {
-  command -v age >/dev/null || { info "installing age (decrypts the bundle)"; sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq age >/dev/null; }
+  command -v age >/dev/null || { info "installing age (decrypts the bundle)"; apt_get install -y -qq age >/dev/null; }
   BUNDLE_DIR="$(mktemp -d)"; chmod 700 "$BUNDLE_DIR"
   if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/secrets.age" ]; then cp "$SCRIPT_DIR/secrets.age" "$BUNDLE_DIR/secrets.age"
   else curl -fsSL "$SECRETS_URL" -o "$BUNDLE_DIR/secrets.age" 2>/dev/null || { warn "no secrets.age published at $SECRETS_URL"; return 1; }; fi
@@ -135,13 +154,18 @@ open_bundle() {
 
 # =========================================================================================
 step "Preflight"
-[ "$(id -u)" -ne 0 ] || die "Run as your normal user (pi), not root. The script uses sudo where needed."
-[ -r /etc/debian_version ] || die "This script expects Debian / Raspberry Pi OS."
-[ -e /dev/tty ] || die "No terminal available for prompts. Run it from an interactive SSH session."
+[ "$(id -u)" -ne 0 ] || die "Run as your normal user (pi / user), not root. The script uses sudo where needed."
+[ -r /etc/debian_version ] || die "This script expects Raspberry Pi OS, Debian or Ubuntu."
+[ -e /dev/tty ] || die "No terminal available for prompts. Run it in a terminal (SSH session or the desktop's Terminal)."
+# What kind of machine: a Raspberry Pi (config.txt, Wi-Fi/BT overlays) and/or one with a desktop
+# (Ubuntu Desktop: GNOME behind the display manager; the desktop step and its question apply).
+IS_PI=0; tr -d '\0' </proc/device-tree/model 2>/dev/null | grep -qi 'raspberry pi' && IS_PI=1
+HAS_DESKTOP=0; systemctl cat display-manager.service >/dev/null 2>&1 && HAS_DESKTOP=1
 info "user=$USER  host=$(hostname)  os=$(. /etc/os-release && echo "$PRETTY_NAME")  arch=$(uname -m)"
+info "machine: $([ "$IS_PI" -eq 1 ] && echo 'Raspberry Pi' || echo 'PC')$([ "$HAS_DESKTOP" -eq 1 ] && echo ', with a desktop')"
 
 # =========================================================================================
-step "Step 1/8  Passwordless sudo"
+step "Step 1/9  Passwordless sudo"
 if sudo -n true 2>/dev/null; then
   ok "already passwordless"
 else
@@ -155,6 +179,8 @@ else
   rm -f "$tmp"
   ok "added /etc/sudoers.d/010_${USER}-nopasswd (undo: sudo rm that file)"
 fi
+# The script itself downloads with curl; Ubuntu Desktop ships only wget.
+command -v curl >/dev/null || { info "installing curl"; apt_get update -qq; apt_get install -y -qq curl >/dev/null; ok "installed curl"; }
 
 if [ "$CHECK_SECRETS" -eq 1 ]; then
   step "Check secrets.age (read-only)"
@@ -186,16 +212,29 @@ if [ "$CHECK_SECRETS" -eq 1 ]; then
   exit 0
 fi
 
-printf '\n\033[1mThree questions first; everything after them runs unattended.\033[0m\n'
+# Which questions this run asks (numbered "Question n/total").
+# Desktop question: desktop machines, unless answered on an earlier run (state file below).
+DESKTOP_STATE="$HOME/.config/pi-bootstrap/desktop"
+state_get() { { grep -m1 "^$1=" "$DESKTOP_STATE" 2>/dev/null || true; } | cut -d= -f2-; }
+DESKTOP_Q=0; [ "$HAS_DESKTOP" -eq 1 ] && DESKTOP_Q=1
+# Start question: only on a machine that has never run the stack (no containers of its Compose
+# project). A second machine must not start it while the first still runs it: two Telegram bots
+# would fight over one bot token, two DDNS jobs over the domain, two printmails would print twice.
+START_Q=0; STACK_SERVICES=1
+if [ "$DO_STACK" -eq 1 ] && [ "$DO_START" -eq 1 ]; then
+  if ! command -v docker >/dev/null || [ -z "$(sudo docker ps -aq --filter "label=com.docker.compose.project=$(basename "$STACK_DIR")" 2>/dev/null)" ]; then START_Q=1; fi
+fi
+QN=0; Q_TOTAL=$((3 + DESKTOP_Q + START_Q))
+printf '\n\033[1m%s questions first; everything after them runs unattended.\033[0m\n' "$Q_TOTAL"
 
 # =========================================================================================
-ques "Question 1/3  GitHub access and secrets"
+ques "Question $((++QN))/$Q_TOTAL  GitHub access and secrets"
 if [ "$DO_STACK" -eq 0 ]; then
   ok "not needed (--no-stack)"
 else
   # gh signs in to GitHub; git then uses it for every https://github.com repo. Questions run before
   # the package step, so install it now if needed (like age).
-  command -v gh >/dev/null || { info "installing gh (GitHub CLI)"; sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq gh >/dev/null; }
+  command -v gh >/dev/null || { info "installing gh (GitHub CLI)"; apt_get install -y -qq gh >/dev/null; }
 
   need_github=0; gh auth status >/dev/null 2>&1 || need_github=1
   need_key=0; { [ -d "$CUR_STACK_DIR/.git" ] && ! is_locked "$CUR_STACK_DIR"; } || need_key=1
@@ -267,7 +306,7 @@ fi
 
 # =========================================================================================
 # Releases are annotated tags stable-v1, stable-v2, ... on the docker repo; main is the newest code.
-ques "Question 2/3  Docker stack version"
+ques "Question $((++QN))/$Q_TOTAL  Docker stack version"
 if [ "$DO_STACK" -eq 0 ]; then
   ok "not needed (--no-stack)"; STACK_REF=main
 else
@@ -306,7 +345,7 @@ fi
 # Claude Code + Remote Control (claude-remote.sh): needs you for the claude.ai sign-in and the
 # one-time "Trust ~/claude?" answer, so it runs here, before the unattended part. Independent of
 # the Docker stack, so --no-stack still offers it.
-ques "Question 3/3  Claude Code Remote Control (use this Pi from the Claude mobile app)"
+ques "Question $((++QN))/$Q_TOTAL  Claude Code Remote Control (use this machine from the Claude mobile app)"
 if systemctl is-enabled --quiet claude-remote.service 2>/dev/null; then
   a=yes; ok "already set up; re-checking it (asks for a sign-in only if the old one expired)"
 else
@@ -320,39 +359,91 @@ else
   ok "skipping Claude Code"
 fi
 
+# =========================================================================================
+# Desktop machines (Ubuntu Desktop): the desktop is needed now and then (the TV, or remote desktop
+# from the laptop), so by default the machine boots to text mode and `desktop on` starts GNOME.
+# Remote desktop is GNOME's "Remote Login" (RDP): the laptop opens the login screen in a window
+# (Remmina), no one needs to be logged in at the TV. Its password is separate from the login one.
+RDP_PASSWORD=""
+if [ "$DESKTOP_Q" -eq 1 ]; then
+  ques "Question $((++QN))/$Q_TOTAL  Desktop (TV) and remote desktop (laptop)"
+  prev_boot="$(state_get DESKTOP_AT_BOOT)"; prev_rdp="$(state_get REMOTE_DESKTOP)"
+  if [ -n "$prev_boot" ] && [ -z "${DESKTOP_AT_BOOT:-}${REMOTE_DESKTOP:-}" ]; then
+    DESKTOP_AT_BOOT="$prev_boot"; REMOTE_DESKTOP="$prev_rdp"
+    ok "chosen on an earlier run: desktop at boot $DESKTOP_AT_BOOT, remote desktop $REMOTE_DESKTOP"
+    info "(to change: DESKTOP_AT_BOOT=yes|no REMOTE_DESKTOP=yes|no before the command, or 'desktop boot-on')"
+  else
+    if [ -z "${DESKTOP_AT_BOOT:-}" ]; then
+      info "Off, the desktop uses no RAM or CPU; 'desktop on' starts it in seconds when you need it."
+      a="$(ask "    Start the desktop at every boot? [y/N] ")"
+      DESKTOP_AT_BOOT=no; is_yes "$a" && DESKTOP_AT_BOOT=yes
+    fi
+    if [ -z "${REMOTE_DESKTOP:-}" ]; then
+      info "Remote desktop: the laptop shows this machine's desktop in a window (Remmina -> RDP)."
+      a="$(ask "    Allow remote desktop from your laptop? [Y/n] ")"
+      REMOTE_DESKTOP=yes; [[ "${a,,}" =~ ^(n|no)$ ]] && REMOTE_DESKTOP=no
+    fi
+  fi
+  is_yes "$DESKTOP_AT_BOOT" && DESKTOP_AT_BOOT=yes || DESKTOP_AT_BOOT=no
+  is_yes "$REMOTE_DESKTOP" && REMOTE_DESKTOP=yes || REMOTE_DESKTOP=no
+  # A password only when remote desktop is being turned on (not on every re-run).
+  if [ "$REMOTE_DESKTOP" = yes ] && ! systemctl is-enabled --quiet gnome-remote-desktop.service 2>/dev/null; then
+    info "Choose a remote desktop password (8+ characters). Remmina asks for it, user name '$USER';"
+    info "then the login screen asks for your normal password."
+    while :; do
+      RDP_PASSWORD="$(ask_secret "    remote desktop password (hidden): ")"
+      [ "${#RDP_PASSWORD}" -ge 8 ] || { warn "8 characters or more, please"; continue; }
+      [ "$(ask_secret "    again: ")" = "$RDP_PASSWORD" ] && break
+      warn "they differ; once more"
+    done
+  fi
+  ok "desktop at boot: $DESKTOP_AT_BOOT, remote desktop: $REMOTE_DESKTOP"
+fi
+
+if [ "$START_Q" -eq 1 ]; then
+  ques "Question $((++QN))/$Q_TOTAL  Start the Docker stack on this machine now?"
+  info "This machine has never run the stack. Start it only if no other machine runs it now"
+  info "(for a move from the Pi: stop the Pi's stack first). Two copies would fight: two Telegram bots"
+  info "on one token, two DDNS jobs, printmail printing every mail twice."
+  info "No = everything is installed and ready; re-run this command later to start it."
+  a="${START_STACK:-}"; [ -n "$a" ] || a="$(ask "    Start the stack now? [y/N] ")"
+  if is_yes "$a"; then ok "will start the stack"
+  else DO_START=0; STACK_SERVICES=0; ok "will not start the stack (nor its boot-time and watchdog services)"; fi
+fi
+
 printf '\n\033[1mThat is everything I need. Running unattended from here.\033[0m\n'
 
 # =========================================================================================
-step "Step 2/8  Packages"
+step "Step 2/9  Packages"
 missing=()
 for p in "${PACKAGES[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p"); done
 if [ "${#missing[@]}" -eq 0 ]; then
   ok "all installed"
 else
   info "installing: ${missing[*]}"
-  sudo apt-get update -qq
-  # NEEDRESTART_SUSPEND: skip Debian's needrestart hook, which can stop at an interactive
-  # "restart which services?" menu (and floods the terminal with progress bars).
-  sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq "${missing[@]}" >/dev/null
+  apt_get update -qq
+  apt_get install -y -qq "${missing[@]}" >/dev/null
   ok "installed"
 fi
-# Note: Debian's 'docker-compose' package is Compose v2 and provides 'docker compose'.
+# Note: Debian's 'docker-compose' / Ubuntu's 'docker-compose-v2' is Compose v2: 'docker compose'.
 # smartd: live SSD health alerts on Telegram (health-report only looks once a week).
 # Debian's default config (DEVICESCAN) can't see a disk behind a USB adapter and failed at boot;
-# '-d sat' passes SMART through the adapter. We watch the disk / boots from: health and attribute
-# changes, a short self-test every Sunday 03:00 and a long one on the 1st at 04:00, and temperature
-# (log at 60 °C, alert at 70 °C). Problems go to smartd-telegram -> messenger.
-# (Debian's unit is smartmontools.service; smartd is only an alias of it.)
+# '-d sat' passes SMART through the adapter (the Pi's SSD). An NVMe disk (the mini PC) is read
+# directly with '-d nvme', which has no ATA-only options (-o, -S, -n). We watch the disk / boots from:
+# health and attribute changes, a short self-test every Sunday 03:00 and a long one on the 1st at
+# 04:00, and temperature (log at 60 °C, alert at 70 °C). Problems go to smartd-telegram -> messenger.
+# (Debian's and Ubuntu's unit is smartmontools.service; smartd is only an alias of it.)
 root_disk="$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" 2>/dev/null | head -1)"
-if [ -n "$root_disk" ] && sudo smartctl -d sat -i "/dev/$root_disk" >/dev/null 2>&1; then
+case "$root_disk" in nvme*) sm_type=nvme; sm_opts="-d nvme -a" ;; *) sm_type=sat; sm_opts="-d sat -a -o on -S on -n standby,q" ;; esac
+if [ -n "$root_disk" ] && sudo smartctl -d "$sm_type" -i "/dev/$root_disk" >/dev/null 2>&1; then
   st_script="#!/bin/sh
 # smartd-telegram (installed by pi-bootstrap): smartd runs this as root when a disk reports a problem.
-text=\"⚠️ opi disk problem (\${SMARTD_FAILTYPE:-smartd}) on \${SMARTD_DEVICE:-?}:
+text=\"⚠️ \$(hostname) disk problem (\${SMARTD_FAILTYPE:-smartd}) on \${SMARTD_DEVICE:-?}:
 \${SMARTD_MESSAGE:-no details}
-Check: sudo smartctl -d sat -a \${SMARTD_DEVICE:-/dev/$root_disk}\"
+Check: sudo smartctl -d $sm_type -a \${SMARTD_DEVICE:-/dev/$root_disk}\"
 MESSENGER_ENV_FILE=\"$STACK_DIR/.env\" \"$STACK_DIR/python-jobs/jobs/messenger\" --text=\"\$text\" >/dev/null"
-  st_conf="# Written by pi-bootstrap (bootstrap.sh): the boot SSD behind its USB adapter, alerts to Telegram.
-/dev/$root_disk -d sat -a -o on -S on -n standby,q -s (S/../../7/03|L/../01/./04) -W 0,60,70 -m root -M exec /usr/local/bin/smartd-telegram"
+  st_conf="# Written by pi-bootstrap (bootstrap.sh): the boot disk, alerts to Telegram.
+/dev/$root_disk $sm_opts -s (S/../../7/03|L/../01/./04) -W 0,60,70 -m root -M exec /usr/local/bin/smartd-telegram"
   st_changed=0
   if [ "$(cat /usr/local/bin/smartd-telegram 2>/dev/null)" != "$st_script" ]; then
     printf '%s\n' "$st_script" | sudo tee /usr/local/bin/smartd-telegram >/dev/null; sudo chmod 0755 /usr/local/bin/smartd-telegram; st_changed=1
@@ -371,7 +462,7 @@ else
 fi
 
 # =========================================================================================
-step "Step 3/8  Docker group, zsh shell and ~/.zshrc"
+step "Step 3/9  Docker group, zsh shell and ~/.zshrc"
 if [[ " $(id -nG "$USER") " == *" docker "* ]]; then
   ok "$USER already in docker group"
 else
@@ -406,11 +497,19 @@ else
   ok "system log now kept on disk (/var/log/journal, max 500 MB / 2 months)"
 fi
 
-# Automatic security updates (daily, Debian-Security only; added 2026-11-22). Never reboots by
+# Automatic security updates (daily, security archive only; added 2026-11-22). Never reboots by
 # itself (a kernel fix waits for a manual reboot), and never touches Docker: docker.io ships through
-# Debian-Security, and upgrading it restarts every container (nginx, WireGuard, SMB) at a random time.
+# the security archive, and upgrading it restarts every container (nginx, WireGuard, SMB) at a random time.
 # Docker and the kernel are updated by hand: sudo apt full-upgrade, then reboot.
-want_uu=$'// opi (pi-bootstrap): security fixes only, no Docker, no automatic reboot\n#clear Unattended-Upgrade::Origins-Pattern;\nUnattended-Upgrade::Origins-Pattern {\n        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";\n};\nUnattended-Upgrade::Package-Blacklist {\n        "docker.io";\n        "docker-cli";\n        "docker-compose";\n        "containerd";\n        "runc";\n};\nUnattended-Upgrade::Automatic-Reboot "false";\nUnattended-Upgrade::Remove-Unused-Dependencies "true";'
+# Ubuntu: its own security archive, and its 50unattended-upgrades Allowed-Origins list (which also
+# takes non-security updates) is cleared, so only the pattern below decides.
+if [ "$(. /etc/os-release && echo "$ID")" = ubuntu ]; then
+  uu_origin='"origin=Ubuntu,archive=${distro_codename}-security,label=Ubuntu";'
+  uu_clear=$'#clear Unattended-Upgrade::Allowed-Origins;\n'
+else
+  uu_origin='"origin=Debian,codename=${distro_codename}-security,label=Debian-Security";'; uu_clear=""
+fi
+want_uu=$'// opi (pi-bootstrap): security fixes only, no Docker, no automatic reboot\n'"$uu_clear"$'#clear Unattended-Upgrade::Origins-Pattern;\nUnattended-Upgrade::Origins-Pattern {\n        '"$uu_origin"$'\n};\nUnattended-Upgrade::Package-Blacklist {\n        "docker.io";\n        "docker-cli";\n        "docker-compose";\n        "docker-compose-v2";\n        "containerd";\n        "runc";\n};\nUnattended-Upgrade::Automatic-Reboot "false";\nUnattended-Upgrade::Remove-Unused-Dependencies "true";'
 want_auto=$'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";'
 if [ "$(cat /etc/apt/apt.conf.d/52opi-unattended-upgrades 2>/dev/null)" = "$want_uu" ] \
    && [ "$(cat /etc/apt/apt.conf.d/20auto-upgrades 2>/dev/null)" = "$want_auto" ]; then
@@ -426,15 +525,16 @@ fi
 # times out is skipped; one that answers is believed, so the reliable ones go first.
 DNS_SERVERS="1.1.1.1 9.9.9.9"
 DNS_CHANGED=0
-nm_conn="$(nmcli -t -f NAME,DEVICE con show --active 2>/dev/null | awk -F: '$2=="eth0"{print $1; exit}')" || true
-if [ -z "$nm_conn" ]; then
-  warn "no active NetworkManager connection on eth0; backup DNS not set"
+# The wired connection: eth0 on the Pi, enp... or similar on a PC.
+IFS=: read -r nm_conn nm_dev < <(nmcli -t -f NAME,TYPE,DEVICE con show --active 2>/dev/null | awk -F: '$2=="802-3-ethernet"{print $1":"$3; exit}') || true
+if [ -z "${nm_conn:-}" ]; then
+  warn "no active wired NetworkManager connection; backup DNS not set"
 elif [ "$(nmcli -g ipv4.dns con show "$nm_conn" | tr ',' ' ')" = "$DNS_SERVERS" ] \
      && [ "$(nmcli -g ipv4.dns-options con show "$nm_conn" | tr -d '\\')" = "timeout:2" ]; then   # -g prints timeout\:2
   ok "backup DNS already set ($DNS_SERVERS, then the router)"
 else
   sudo nmcli con mod "$nm_conn" ipv4.dns "$DNS_SERVERS" ipv4.dns-options "timeout:2"
-  sudo nmcli device reapply eth0 >/dev/null    # applies without dropping the link (SSH stays up)
+  sudo nmcli device reapply "$nm_dev" >/dev/null    # applies without dropping the link (SSH stays up)
   DNS_CHANGED=1
   ok "backup DNS set on $nm_conn: $DNS_SERVERS, then the router (2 s timeout)"
 fi
@@ -459,18 +559,19 @@ fi
 rm -f "$new_rc"
 
 # =========================================================================================
-step "Step 4/8  Media folders"
+step "Step 4/9  Media folders"
 for d in "${MEDIA_DIRS[@]}"; do
   if [ -d "$HOME/$d" ]; then ok "~/$d exists"; else mkdir -p "$HOME/$d"; ok "created ~/$d"; fi
 done
 
 # =========================================================================================
-step "Step 5/8  Wi-Fi / Bluetooth chips"
+step "Step 5/9  Wi-Fi / Bluetooth chips"
 NEED_REBOOT=0
 # Wi-Fi and Bluetooth are always on (2026-11-30). Wi-Fi: a backup link if Ethernet fails (Ethernet
 # stays the main route: lower metric). Bluetooth: Home Assistant uses the chip to tell who is home
 # (phones and watches nearby, detected without connecting). Older installs asked and may have
-# disabled them, so remove those overlays; the chips only appear after a reboot.
+# disabled them, so remove those overlays; the chips only appear after a reboot. (Pi only: a PC has
+# no config.txt, and Ubuntu leaves Wi-Fi and Bluetooth on.)
 for ov in disable-wifi disable-bt; do
   overlay_set "$ov" || continue
   [ "$NEED_REBOOT" -eq 1 ] || { sudo cp -p "$CONFIG_TXT" "$CONFIG_TXT.bak.$(date +%Y%m%d-%H%M%S)"; info "backed up $CONFIG_TXT"; }
@@ -494,6 +595,65 @@ if systemctl cat hciuart >/dev/null 2>&1 && ! systemctl is-enabled hciuart >/dev
 fi
 [ "$NEED_REBOOT" -eq 1 ] || ok "no changes"
 
+# =========================================================================================
+step "Step 6/9  Desktop (TV) and remote desktop"
+if [ "$HAS_DESKTOP" -eq 0 ]; then
+  ok "no desktop on this machine (nothing to do)"
+else
+  # Never sleep: Ubuntu Desktop suspends after 15-20 min idle on the login screen, which would take
+  # every service down. Masking the targets makes suspend/hibernate impossible from any source
+  # (GNOME, the login screen, the power button menu, logind).
+  sleep_units=(sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target)
+  unmasked=()
+  for u in "${sleep_units[@]}"; do [ "$(systemctl is-enabled "$u" 2>/dev/null)" = masked ] || unmasked+=("$u"); done
+  if [ "${#unmasked[@]}" -eq 0 ]; then ok "sleep and suspend already off"
+  else sudo systemctl mask "${unmasked[@]}" >/dev/null 2>&1; ok "sleep and suspend turned off (masked ${unmasked[*]})"; fi
+
+  # `desktop` command: on / off / boot-on / boot-off / status (desktop.sh).
+  dk_tmp="$(mktemp)"; fetch desktop.sh "$dk_tmp"
+  if cmp -s "$dk_tmp" /usr/local/bin/desktop; then ok "'desktop' command up to date"
+  else sudo install -m 0755 "$dk_tmp" /usr/local/bin/desktop; ok "installed the 'desktop' command (desktop on|off|boot-on|boot-off)"; fi
+  rm -f "$dk_tmp"
+
+  want_target=multi-user.target; [ "$DESKTOP_AT_BOOT" = yes ] && want_target=graphical.target
+  if [ "$(systemctl get-default)" = "$want_target" ]; then ok "boots to $want_target already"
+  else sudo systemctl set-default "$want_target" >/dev/null 2>&1; ok "boots to $want_target from now on ($([ "$want_target" = graphical.target ] && echo desktop || echo 'text mode; desktop on starts GNOME'))"; fi
+
+  # Remote desktop = GNOME's Remote Login (system-wide RDP on port 3389, through the login screen).
+  # grdctl --system keeps its settings and credentials in /var/lib/gnome-remote-desktop. RDP needs a
+  # TLS certificate; a self-signed one is made once (Remmina asks to accept it on first connect).
+  if [ "$REMOTE_DESKTOP" = yes ]; then
+    command -v grdctl >/dev/null || { apt_get install -y -qq gnome-remote-desktop >/dev/null; ok "installed gnome-remote-desktop"; }
+    grd_dir=/var/lib/gnome-remote-desktop/.local/share/gnome-remote-desktop
+    if ! sudo test -s "$grd_dir/rdp-tls.crt"; then
+      sudo install -d -m 700 -o gnome-remote-desktop -g gnome-remote-desktop "$grd_dir"
+      sudo -u gnome-remote-desktop openssl req -new -newkey rsa:4096 -days 3650 -nodes -x509 \
+        -subj "/CN=$(hostname)" -keyout "$grd_dir/rdp-tls.key" -out "$grd_dir/rdp-tls.crt" >/dev/null 2>&1
+      sudo grdctl --system rdp set-tls-key "$grd_dir/rdp-tls.key"
+      sudo grdctl --system rdp set-tls-cert "$grd_dir/rdp-tls.crt"
+      ok "made the remote desktop TLS certificate (10 years)"
+    fi
+    if [ -n "$RDP_PASSWORD" ]; then
+      # grdctl takes the password as an argument (visible in `ps` for a moment; fine on this machine).
+      sudo grdctl --system rdp set-credentials "$USER" "$RDP_PASSWORD"; RDP_PASSWORD=""
+      ok "remote desktop user '$USER' with your password"
+    fi
+    sudo grdctl --system rdp enable
+    sudo systemctl enable gnome-remote-desktop.service >/dev/null 2>&1
+    # It needs the login screen; start it now only if the desktop is running (else `desktop on` does).
+    if systemctl is-active --quiet display-manager.service; then sudo systemctl restart gnome-remote-desktop.service; fi
+    ok "remote desktop on: laptop -> Remmina -> RDP -> $(hostname) (after 'desktop on' if the desktop is off)"
+  elif systemctl is-enabled --quiet gnome-remote-desktop.service 2>/dev/null; then
+    sudo grdctl --system rdp disable 2>/dev/null || true
+    sudo systemctl disable --now gnome-remote-desktop.service >/dev/null 2>&1
+    ok "remote desktop turned off"
+  else
+    ok "remote desktop off"
+  fi
+  install -d -m 700 "$(dirname "$DESKTOP_STATE")"
+  printf 'DESKTOP_AT_BOOT=%s\nREMOTE_DESKTOP=%s\n' "$DESKTOP_AT_BOOT" "$REMOTE_DESKTOP" > "$DESKTOP_STATE"
+fi
+
 if [ "$DO_STACK" -eq 0 ]; then
   step "Done (--no-stack)"
   info "Log out and back in (or run: exec zsh) to start using zsh."
@@ -502,7 +662,7 @@ if [ "$DO_STACK" -eq 0 ]; then
 fi
 
 # =========================================================================================
-step "Step 6/8  Clone or update ${REPO_NAME}"
+step "Step 7/9  Clone or update ${REPO_NAME}"
 git config --global user.name  >/dev/null || git config --global user.name  "$GIT_NAME"
 git config --global user.email >/dev/null || git config --global user.email "$GIT_EMAIL"
 ok "git identity: $(git config --global user.name) <$(git config --global user.email)>"
@@ -586,7 +746,7 @@ else
 fi
 
 # =========================================================================================
-step "Step 7/8  Unlock secrets (git-crypt)"
+step "Step 8/9  Unlock secrets (git-crypt)"
 if ! is_locked; then
   ok "already unlocked"
 else
@@ -721,9 +881,10 @@ rm -f "$wf_tmp"
 STACK_DIR="$STACK_DIR" /usr/local/bin/wifi-from-env "$STACK_DIR/.env"
 
 # =========================================================================================
-step "Step 8/8  Start the stack"
+step "Step 9/9  Start the stack"
 if [ "$DO_START" -eq 0 ]; then
-  info "skipped (--no-start). Start later with: cd $STACK_DIR && docker compose up -d"
+  if [ "$STACK_SERVICES" -eq 0 ]; then info "not started (your answer). To start it here later, re-run this script and answer y."
+  else info "skipped (--no-start). Start later with: cd $STACK_DIR && docker compose up -d"; fi
 else
   # sudo: the docker group membership from step 3 only applies after re-login.
   # Recreate existing containers if the log settings just changed (they are fixed at creation).
@@ -768,7 +929,14 @@ fi
 
 # Container watchdog (from the docker repo's host/ folder): every 5 min, alerts via messenger for
 # crash loops / unhealthy or stopped containers / full disk, and stops runaway crash loops.
-if [ -f "$STACK_DIR/host/container-watchdog.timer" ]; then
+if [ "$STACK_SERVICES" -eq 0 ]; then
+  # Not started here (question above): keep boot-time start and watchdog off too, or the stack
+  # would start at the next boot while another machine still runs it.
+  for u in container-watchdog.timer docker-stack-up.service; do
+    if systemctl is-enabled --quiet "$u" 2>/dev/null; then sudo systemctl disable --now "$u" >/dev/null 2>&1; fi
+  done
+  info "container-watchdog and docker-stack-up stay off until the stack runs here (re-run, answer y)"
+elif [ -f "$STACK_DIR/host/container-watchdog.timer" ]; then
   for u in container-watchdog.service container-watchdog.timer; do
     # Path in the unit: /home/pi/claude/docker (or /home/pi/docker in releases before the move).
     # The Environment line gives older releases' script the right paths too (newer ones work them out).
@@ -785,7 +953,7 @@ fi
 # depends_on, so qbittorrent (network of gluetun) was tried before gluetun ran and never retried.
 # This unit runs `docker compose up -d --no-recreate` once after docker.service, so compose starts
 # qbittorrent after a healthy gluetun. Enabled for boot only: this script starts the stack itself.
-if [ -f "$STACK_DIR/host/docker-stack-up.service" ]; then
+if [ "$STACK_SERVICES" -eq 1 ] && [ -f "$STACK_DIR/host/docker-stack-up.service" ]; then
   new_unit="$(sed -E -e "s#/home/pi/(claude/)?docker#$STACK_DIR#g" -e "s#^User=pi\$#User=$USER#" \
     "$STACK_DIR/host/docker-stack-up.service")"
   if [ "$(cat /etc/systemd/system/docker-stack-up.service 2>/dev/null)" != "$new_unit" ]; then
@@ -824,7 +992,8 @@ if [ "$(sudo cat /etc/ssh/sshd_config.d/10-keys-only.conf 2>/dev/null)" = "$keys
   ok "SSH: keys only (password login off)"
 else
   printf '%s\n' "$keys_conf" | sudo tee /etc/ssh/sshd_config.d/10-keys-only.conf >/dev/null
-  if sudo sshd -t; then sudo systemctl reload ssh; ok "SSH: password login turned off (keys only)"
+  # try-reload: Ubuntu starts sshd on the first connection (ssh.socket); not running = reads it then.
+  if sudo sshd -t; then sudo systemctl try-reload-or-restart ssh; ok "SSH: password login turned off (keys only)"
   else sudo rm -f /etc/ssh/sshd_config.d/10-keys-only.conf; die "sshd rejected 10-keys-only.conf; removed it"; fi
 fi
 
