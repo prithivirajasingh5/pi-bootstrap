@@ -33,14 +33,18 @@ hostname `homeserver`, booting to text mode (`desktop on` starts GNOME), optiona
   Bootstrap asks *Restore data from pCloud?* (default yes) on a machine that never ran the stack.
   Round trip also tested in a scratch `/home/user/...` copy (local repository).
 
+- 2026-12-11 VM test (Ubuntu Desktop 26.04, Compose 2.40, x86, user `user` uid 1000 like `pi`):
+  real `docker-compose.yml` resolves media/.ssh to `/home/user` (as user, under sudo, from another
+  folder), `host.env` gives the bot `user@127.0.0.1`; stack-backup image builds on amd64; backup ->
+  wipe -> `sudo stack-restore.sh` round trip restores files with owners/permissions, git-tracked files
+  untouched, no failure alerts. (Local test repository: the real pCloud backup needs the secrets.)
+
 ## In progress
-- Laptop VM test of the restore: blocked, the laptop doesn't wake (off, not on the LAN; WoL got no
-  answer 2026-12-11). Needs its power button pressed once. `switch.laptop_plug` (Tuya) has been
-  unavailable in HA since 2026-12-02, so it can't be power-cycled remotely either.
+- Nothing half-done. Waiting for the Beelink.
 
 ## Next step
-1. Once the laptop is up: VM test (`~/vmtest` there): real `docker-compose.yml` on Ubuntu's
-   Compose 2.40 (paths -> `/home/user`), build the stack-backup image on x86, restore round trip.
+1. Laptop didn't answer Wake-on-LAN on 2026-12-11 (owner pressed the button). Find out why
+   (WoL armed after poweroff?) and why `switch.laptop_plug` (Tuya) is unavailable since 2026-12-02.
 2. `PCLOUD_PASS` / `PCLOUD_USER` still in `.env`: remove once nothing else needs them (ask owner).
 3. Laptop: add Remmina (`remmina`, `remmina-plugin-rdp`) to laptop-bootstrap.
 4. Pi-only readings: bot `vitals` / health-report use `vcgencmd`; add PC equivalents (`sensors`).
