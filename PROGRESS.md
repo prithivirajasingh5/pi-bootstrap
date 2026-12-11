@@ -52,10 +52,9 @@ hostname `homeserver`, booting to text mode (`desktop on` starts GNOME), optiona
 1. Laptop didn't answer Wake-on-LAN on 2026-12-11 (owner pressed the button). Find out why
    (WoL armed after poweroff?) and why `switch.laptop_plug` (Tuya) is unavailable since 2026-12-02.
 2. `PCLOUD_PASS` / `PCLOUD_USER` still in `.env`: remove once nothing else needs them (ask owner).
-3. Laptop: add Remmina (`remmina`, `remmina-plugin-rdp`) to laptop-bootstrap.
-4. Pi-only readings: bot `vitals` / health-report use `vcgencmd`; add PC equivalents (`sensors`).
+3. Pi-only readings: bot `vitals` / health-report use `vcgencmd`; add PC equivalents (`sensors`).
    Check every image has an amd64 build.
-5. Switch-over evening: give homeserver 192.168.1.11 (router DHCP reservation); on opi run
+4. Switch-over evening: give homeserver 192.168.1.11 (router DHCP reservation); on opi run
    `host/stack-backup.sh`, then stop its stack; on homeserver run bootstrap (restore: yes, start:
    yes); check every container; retire opi's Claude Remote Control and claude-signin;
    `claude-home/CLAUDE.md`: add a *homeserver* section.
