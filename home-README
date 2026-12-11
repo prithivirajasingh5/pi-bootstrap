@@ -73,9 +73,9 @@ Health and setup
   new-device Telegram on/off              set NETBLOCK_ANNOUNCE_NEW=on|off in ~/claude/docker/.env, then: cd ~/claude/docker && docker compose up -d --force-recreate telegram
   watch alert ring on/off                 set WATCH_ALERT_RING=on|off in ~/claude/docker/.env, then: cd ~/claude/docker && docker compose up -d --force-recreate homeassistant
   HA phone alert volume                   set HA_ALERT_VOLUME=<1-7> in ~/claude/docker/.env, then: cd ~/claude/docker && docker compose up -d --force-recreate homeassistant
-  back up the stack's data now           ~/claude/docker/host/stack-backup.sh   (daily 03:30 by itself; Telegram only if it fails)
+  back up the stack's data now           send "homeserver data backup" to the bot   (or ~/claude/docker/host/stack-backup.sh; Tuesdays 03:00 by itself)
   list the stack's backups                cd ~/claude/docker && docker compose --profile backup run --rm stack-backup snapshots
-  restore the stack's data                cd ~/claude/docker && docker compose stop && sudo host/stack-restore.sh && docker compose up -d
+  restore the stack's data                send "homeserver data restore" to the bot, then "homeserver data restore yes"   (or ~/claude/docker/host/stack-restore.sh --stop-stack)
   change Wi-Fi networks                   edit WIFI1_*/WIFI2_* in ~/claude/docker/.env, then: wifi-from-env
   saved Wi-Fi networks                    nmcli connection show
 

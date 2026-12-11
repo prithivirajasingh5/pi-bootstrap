@@ -26,7 +26,7 @@ hostname `homeserver`, booting to text mode (`desktop on` starts GNOME), optiona
 - 2026-12-11 pCloud: rclone native backend with an OAuth token (`PCLOUD_TOKEN`, no expiry) instead
   of WebDAV + password; movie / HA-backup sync switched, no re-upload. HA's backup key saved in
   `.env` (`HA_BACKUP_KEY`).
-- 2026-12-11 Daily restic backup of the stack's runtime data to pCloud `/backups/stack-restic`
+- 2026-12-11 Restic backup (weekly Tue 03:00 since 2026-12-11 evening; Telegram `homeserver data backup|restore`) of the stack's runtime data to pCloud `/backups/stack-restic`
   (docker repo `backup/README.md`, `host/stack-backup.sh`, `host/stack-restore.sh`, timer 03:30 via
   bootstrap; stops HA/qBittorrent/CrowdSec ~1 min; Telegram on failure). Tested on opi: 2 snapshots,
   systemd run, restore to a scratch folder matches (owners, permissions), forced failure alerts.

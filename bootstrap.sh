@@ -1009,7 +1009,7 @@ if [ "$STACK_SERVICES" -eq 1 ] && [ -f "$STACK_DIR/host/docker-stack-up.service"
   ok "docker-stack-up enabled (at boot: qbittorrent after a healthy gluetun; logs: journalctl -u docker-stack-up -b)"
 fi
 
-# Daily encrypted backup of the stack's runtime data to pCloud (docker repo host/stack-backup.*,
+# Weekly (Tue 03:00) encrypted backup of the stack's runtime data to pCloud (docker repo host/stack-backup.*,
 # restic; backup/README.md there). Only on the machine that runs the stack: one that doesn't would
 # back up empty data as the newest snapshot.
 if [ "$STACK_SERVICES" -eq 1 ] && [ -f "$STACK_DIR/host/stack-backup.timer" ]; then
@@ -1022,7 +1022,7 @@ if [ "$STACK_SERVICES" -eq 1 ] && [ -f "$STACK_DIR/host/stack-backup.timer" ]; t
   done
   [ "$sb_changed" -eq 0 ] || sudo systemctl daemon-reload
   sudo systemctl enable --now stack-backup.timer >/dev/null 2>&1
-  ok "stack-backup timer enabled (daily 03:30 -> pCloud; now: $STACK_DIR/host/stack-backup.sh; logs: journalctl -u stack-backup)"
+  ok "stack-backup timer enabled (Tuesdays 03:00 -> pCloud; now: Telegram \"homeserver data backup\"; logs: journalctl -u stack-backup)"
 fi
 
 # SSH: keys only. With passwords on, anything on the LAN or a WireGuard tunnel could guess pi's
