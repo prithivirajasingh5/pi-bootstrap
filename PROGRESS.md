@@ -38,6 +38,12 @@ hostname `homeserver`, booting to text mode (`desktop on` starts GNOME), optiona
   folder), `host.env` gives the bot `user@127.0.0.1`; stack-backup image builds on amd64; backup ->
   wipe -> `sudo stack-restore.sh` round trip restores files with owners/permissions, git-tracked files
   untouched, no failure alerts. (Local test repository: the real pCloud backup needs the secrets.)
+- 2026-12-11 **Full VM test with the real secrets** (fresh Ubuntu Desktop 26.04.1, owner typed the
+  passphrase, restore yes, start no): bundle unlock, gh sign-in, GPG, clone, git-crypt unlock,
+  router SSH, then restore of snapshot bb573706 from pCloud. Restored file counts, owners and
+  permissions match opi; `git status` clean; no containers started, no timers. Two bugs found and
+  fixed: git missing on a fresh desktop (installed early with curl), and `compose run` stopped by
+  SIGTTIN when run from a terminal (`</dev/null`; reproduced and verified under `ssh -tt`).
 
 ## In progress
 - Nothing half-done. Waiting for the Beelink.
