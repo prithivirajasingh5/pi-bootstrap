@@ -757,6 +757,13 @@ else
 fi
 cleanup
 
+# host.env (gitignored, next to .env): values that differ per machine, read by the telegram service.
+# The bot's "cmd"/"vitals" SSH to this machine as its user: pi on the Pi, user on the mini PC.
+want_hostenv="# Written by pi-bootstrap: this machine's values (not in git)
+TELEGRAM_HOST_SSH_TARGET=$USER@127.0.0.1"
+if [ "$(cat "$STACK_DIR/host.env" 2>/dev/null)" = "$want_hostenv" ]; then ok "host.env up to date"
+else printf '%s\n' "$want_hostenv" > "$STACK_DIR/host.env"; ok "wrote $STACK_DIR/host.env (bot SSH as $USER)"; fi
+
 # Router SSH for typing `ssh router` on the Pi. Plain `ssh 192.168.1.1` uses the same entry. The Telegram bot's netblock feature reads its key and
 # the router's pinned host key straight from .env; these files are the same two values for hand use.
 # The key is ed25519: dropbear 2024.86 on the DD-WRT router (r58850, since 2026-11-29) offers only
@@ -927,6 +934,13 @@ if [ -L /usr/local/bin/messenger ] && [[ "$(readlink /usr/local/bin/messenger)" 
   ok "removed old /usr/local/bin/messenger symlink (scripts are on PATH via ~/.zshrc now)"
 fi
 
+# unit_sed FILE [sed args...]: a host/ unit from the docker repo with this machine's stack path and user.
+unit_sed() {
+  local f="$1"; shift
+  sed -E -e "s#@STACK_DIR@#$STACK_DIR#g" -e "s#@USER@#$USER#g" \
+         -e "s#/home/pi/(claude/)?docker#$STACK_DIR#g" -e "s#^User=pi\$#User=$USER#" "$@" "$f"
+}
+
 # Container watchdog (from the docker repo's host/ folder): every 5 min, alerts via messenger for
 # crash loops / unhealthy or stopped containers / full disk, and stops runaway crash loops.
 if [ "$STACK_SERVICES" -eq 0 ]; then
@@ -938,11 +952,12 @@ if [ "$STACK_SERVICES" -eq 0 ]; then
   info "container-watchdog and docker-stack-up stay off until the stack runs here (re-run, answer y)"
 elif [ -f "$STACK_DIR/host/container-watchdog.timer" ]; then
   for u in container-watchdog.service container-watchdog.timer; do
-    # Path in the unit: /home/pi/claude/docker (or /home/pi/docker in releases before the move).
+    # The unit says @STACK_DIR@ and @USER@ (filled in here); releases before 2026-12-10 hard-coded
+    # /home/pi/claude/docker (or /home/pi/docker before the move) and User=pi, rewritten the same way.
     # The Environment line gives older releases' script the right paths too (newer ones work them out).
-    sed -E -e "s#/home/pi/(claude/)?docker#$STACK_DIR#g" -e "s#^User=pi\$#User=$USER#" \
+    unit_sed "$STACK_DIR/host/$u" \
       -e "/^ExecStart=/i Environment=ENV_FILE=$STACK_DIR/.env SHARED_DIR=$STACK_DIR/shared MESSENGER=$STACK_DIR/python-jobs/jobs/messenger" \
-      "$STACK_DIR/host/$u" | sudo tee "/etc/systemd/system/$u" >/dev/null
+      | sudo tee "/etc/systemd/system/$u" >/dev/null
   done
   sudo systemctl daemon-reload
   sudo systemctl enable --now container-watchdog.timer >/dev/null 2>&1
@@ -954,8 +969,7 @@ fi
 # This unit runs `docker compose up -d --no-recreate` once after docker.service, so compose starts
 # qbittorrent after a healthy gluetun. Enabled for boot only: this script starts the stack itself.
 if [ "$STACK_SERVICES" -eq 1 ] && [ -f "$STACK_DIR/host/docker-stack-up.service" ]; then
-  new_unit="$(sed -E -e "s#/home/pi/(claude/)?docker#$STACK_DIR#g" -e "s#^User=pi\$#User=$USER#" \
-    "$STACK_DIR/host/docker-stack-up.service")"
+  new_unit="$(unit_sed "$STACK_DIR/host/docker-stack-up.service")"
   if [ "$(cat /etc/systemd/system/docker-stack-up.service 2>/dev/null)" != "$new_unit" ]; then
     printf '%s\n' "$new_unit" | sudo tee /etc/systemd/system/docker-stack-up.service >/dev/null
     sudo systemctl daemon-reload
