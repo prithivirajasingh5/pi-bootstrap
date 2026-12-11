@@ -181,8 +181,12 @@ else
   rm -f "$tmp"
   ok "added /etc/sudoers.d/010_${USER}-nopasswd (undo: sudo rm that file)"
 fi
-# The script itself downloads with curl; Ubuntu Desktop ships only wget.
-command -v curl >/dev/null || { info "installing curl"; apt_get update -qq; apt_get install -y -qq curl >/dev/null; ok "installed curl"; }
+# The script itself downloads with curl, and question 1 runs `gh auth setup-git`, which needs git;
+# a fresh Ubuntu Desktop ships neither (only wget). Both are in PACKAGES too (step 2).
+early=(); for t in curl git; do command -v "$t" >/dev/null || early+=("$t"); done
+if [ "${#early[@]}" -gt 0 ]; then
+  info "installing ${early[*]}"; apt_get update -qq; apt_get install -y -qq "${early[@]}" >/dev/null; ok "installed ${early[*]}"
+fi
 
 if [ "$CHECK_SECRETS" -eq 1 ]; then
   step "Check secrets.age (read-only)"
