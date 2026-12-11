@@ -43,6 +43,8 @@
 #   START_STACK        yes/no — on a machine that has never run the stack: start it now?
 #   DESKTOP_AT_BOOT    yes/no — desktop machines: start GNOME at boot (default no: text mode)
 #   REMOTE_DESKTOP     yes/no — desktop machines: allow remote desktop (RDP) from the laptop
+#   RESTORE_DATA       yes/no — restore the stack's data from pCloud (asked on a machine that has
+#                      never run the stack; RESTORE_DATA=yes forces it elsewhere, stack stopped)
 #   RUN_TESTS          no — skip running the stack's tests after it starts (default: run them)
 # =============================================================================
 set -Eeuo pipefail
@@ -224,7 +226,10 @@ START_Q=0; STACK_SERVICES=1
 if [ "$DO_STACK" -eq 1 ] && [ "$DO_START" -eq 1 ]; then
   if ! command -v docker >/dev/null || [ -z "$(sudo docker ps -aq --filter "label=com.docker.compose.project=$(basename "$STACK_DIR")" 2>/dev/null)" ]; then START_Q=1; fi
 fi
-QN=0; Q_TOTAL=$((3 + DESKTOP_Q + START_Q))
+# Restore question: same machines as the start question (never ran the stack), or RESTORE_DATA set.
+RESTORE_Q=0; { [ "$START_Q" -eq 1 ] || [ -n "${RESTORE_DATA:-}" ]; } && [ "$DO_STACK" -eq 1 ] && RESTORE_Q=1
+DO_RESTORE=0
+QN=0; Q_TOTAL=$((3 + DESKTOP_Q + START_Q + RESTORE_Q))
 printf '\n\033[1m%s questions first; everything after them runs unattended.\033[0m\n' "$Q_TOTAL"
 
 # =========================================================================================
@@ -398,6 +403,15 @@ if [ "$DESKTOP_Q" -eq 1 ]; then
     done
   fi
   ok "desktop at boot: $DESKTOP_AT_BOOT, remote desktop: $REMOTE_DESKTOP"
+fi
+
+if [ "$RESTORE_Q" -eq 1 ]; then
+  ques "Question $((++QN))/$Q_TOTAL  Restore data from pCloud?"
+  info "The stack's runtime data (Home Assistant, qBittorrent, certificates, bot state, CrowdSec) from"
+  info "the newest daily backup (restic, encrypted; host/stack-backup.sh on the machine running it)."
+  info "Moving from the Pi: run its backup first (host/stack-backup.sh) so this gets the latest."
+  a="${RESTORE_DATA:-}"; [ -n "$a" ] || a="$(ask "    Restore data from pCloud? [Y/n] ")"
+  if [[ "${a,,}" =~ ^(n|no)$ ]]; then ok "no restore"; else DO_RESTORE=1; ok "will restore after unlocking the stack"; fi
 fi
 
 if [ "$START_Q" -eq 1 ]; then
@@ -887,6 +901,23 @@ if ! cmp -s "$wf_tmp" /usr/local/bin/wifi-from-env; then sudo install -m 0755 "$
 rm -f "$wf_tmp"
 STACK_DIR="$STACK_DIR" /usr/local/bin/wifi-from-env "$STACK_DIR/.env"
 
+# Restore the stack's data from pCloud (question above): before anything starts, so the containers
+# come up with it. host/stack-restore.sh refuses if the stack is running.
+if [ "$DO_RESTORE" -eq 1 ]; then
+  if [ ! -x "$STACK_DIR/host/stack-restore.sh" ]; then
+    warn "restore: this stack version has no host/stack-restore.sh (older release); skipped"
+  else
+    info "restoring the stack's data from pCloud (builds the small backup image first)..."
+    # pipefail: the pipeline's status is the restore's (sed succeeds).
+    if sudo bash "$STACK_DIR/host/stack-restore.sh" 2>&1 | sed 's/^/      /'; then rs_rc=0; else rs_rc=$?; fi
+    case "$rs_rc" in
+      0) ok "data restored from pCloud" ;;
+      3) warn "restore: no backup on pCloud yet; starting with empty data" ;;
+      *) warn "restore failed (exit $rs_rc); fix and re-run: sudo $STACK_DIR/host/stack-restore.sh" ;;
+    esac
+  fi
+fi
+
 # =========================================================================================
 step "Step 9/9  Start the stack"
 if [ "$DO_START" -eq 0 ]; then
@@ -946,10 +977,10 @@ unit_sed() {
 if [ "$STACK_SERVICES" -eq 0 ]; then
   # Not started here (question above): keep boot-time start and watchdog off too, or the stack
   # would start at the next boot while another machine still runs it.
-  for u in container-watchdog.timer docker-stack-up.service; do
+  for u in container-watchdog.timer docker-stack-up.service stack-backup.timer; do
     if systemctl is-enabled --quiet "$u" 2>/dev/null; then sudo systemctl disable --now "$u" >/dev/null 2>&1; fi
   done
-  info "container-watchdog and docker-stack-up stay off until the stack runs here (re-run, answer y)"
+  info "container-watchdog, docker-stack-up and stack-backup stay off until the stack runs here (re-run, answer y)"
 elif [ -f "$STACK_DIR/host/container-watchdog.timer" ]; then
   for u in container-watchdog.service container-watchdog.timer; do
     # The unit says @STACK_DIR@ and @USER@ (filled in here); releases before 2026-12-10 hard-coded
@@ -976,6 +1007,22 @@ if [ "$STACK_SERVICES" -eq 1 ] && [ -f "$STACK_DIR/host/docker-stack-up.service"
   fi
   sudo systemctl enable docker-stack-up.service >/dev/null 2>&1
   ok "docker-stack-up enabled (at boot: qbittorrent after a healthy gluetun; logs: journalctl -u docker-stack-up -b)"
+fi
+
+# Daily encrypted backup of the stack's runtime data to pCloud (docker repo host/stack-backup.*,
+# restic; backup/README.md there). Only on the machine that runs the stack: one that doesn't would
+# back up empty data as the newest snapshot.
+if [ "$STACK_SERVICES" -eq 1 ] && [ -f "$STACK_DIR/host/stack-backup.timer" ]; then
+  sb_changed=0
+  for u in stack-backup.service stack-backup.timer; do
+    new_unit="$(unit_sed "$STACK_DIR/host/$u")"
+    if [ "$(cat "/etc/systemd/system/$u" 2>/dev/null)" != "$new_unit" ]; then
+      printf '%s\n' "$new_unit" | sudo tee "/etc/systemd/system/$u" >/dev/null; sb_changed=1
+    fi
+  done
+  [ "$sb_changed" -eq 0 ] || sudo systemctl daemon-reload
+  sudo systemctl enable --now stack-backup.timer >/dev/null 2>&1
+  ok "stack-backup timer enabled (daily 03:30 -> pCloud; now: $STACK_DIR/host/stack-backup.sh; logs: journalctl -u stack-backup)"
 fi
 
 # SSH: keys only. With passwords on, anything on the LAN or a WireGuard tunnel could guess pi's
