@@ -51,6 +51,7 @@ Telegram bot
   Pi vitals (RAM, CPU, temp, torrents...)  send "pi" (or "v") to the bot
   router health + who is connected        send "router" to the bot
   reboot the Pi / router / laptop         send "pi reboot" / "router reboot" / "laptop reboot" to the bot
+  shut down the Pi / laptop               send "pi poweroff" / "laptop poweroff" (Pi: power-cycle it to start)
   run a command on the Pi from the phone  send "cmd ls movies" to the bot (runs as pi in ~)
   IP addresses of the Pi and router       send "ip" to the bot
   devices on the network / block one      send "router ls" / "router tv block 30m"
